@@ -279,15 +279,19 @@
   }
 }
 
+/* Gmail: filled in Google's red, as Outlook is in its blue, so the two
+   sign-up choices read as equals. #d93025 (not the brighter #ea4335) keeps
+   white text above 4.5:1 contrast. */
 .login-card .google-btn {
-  background: var(--color-surface);
-  color: var(--color-text-generic-dark);
-  border: 1px solid var(--color-border-generic);
+  background: #d93025;
+  color: #ffffff;
+  border: 1px solid #d93025;
   font-weight: 500;
 }
 
 .login-card .google-btn:hover {
-  background: var(--color-surface-generic-pale);
+  background: #b3261e;
+  border-color: #b3261e;
 }
 
 .login-card .outlook-btn {
@@ -517,17 +521,6 @@
   color: #2563eb;
 }
 
-/* Gmail button: white pill with a defined border on the white card. */
-.login-page .login-card .google-btn {
-  background: #ffffff;
-  color: #1f2937;
-  border-color: rgba(20, 40, 90, 0.3);
-}
-
-.login-page .login-card .google-btn:hover {
-  background: #f4f7fc;
-}
-
 .login-page .error {
   color: #dc2626;
 }
@@ -659,16 +652,6 @@
 .login-page[data-public-theme="dark"] .switch-auth a,
 .login-page[data-public-theme="dark"] .switch-auth span {
   color: #60a5fa;
-}
-
-.login-page[data-public-theme="dark"] .login-card .google-btn {
-  background: #141414;
-  color: #e5e7eb;
-  border-color: rgba(255, 255, 255, 0.18);
-}
-
-.login-page[data-public-theme="dark"] .login-card .google-btn:hover {
-  background: #1f1f1f;
 }
 
 .login-page[data-public-theme="dark"] .error {
