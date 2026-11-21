@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialsOf } from "../../tasks/initials";
+import { initialsOf } from "../../utils/initials";
 
 describe("initialsOf", () => {
   it("uses the first letters of the first and last name", () => {

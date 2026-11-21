@@ -10,6 +10,7 @@ import {
 } from "../api/profile";
 import { useAuth } from "../auth/useAuth";
 import Avatar from "../components/Avatar";
+import { initialsOf } from "../utils/initials";
 import { getApiBase } from "../config/env";
 import { logger } from "../utils/logger";
 import SettingsShell from "./SettingsShell";
@@ -242,6 +243,7 @@ export default function Profile() {
           <div style={{ position: "relative", width: 72, height: 72 }}>
             <Avatar
               name={profile.email}
+              initials={initialsOf(profile, profile.email)}
               src={
                 profile.avatar_url
                   ? `${getApiBase()}${profile.avatar_url}?v=${avatarBust}`

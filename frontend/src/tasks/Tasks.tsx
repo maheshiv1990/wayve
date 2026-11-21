@@ -41,7 +41,7 @@ import { copyText } from "../utils/clipboard";
 import { useGlobalSearch } from "../search/SearchContext";
 import Modal from "../components/Modal";
 import Avatar from "../components/Avatar";
-import { initialsOf } from "./initials";
+import { initialsOf } from "../utils/initials";
 import { useInSplitPane } from "../components/SplitPaneContext";
 import { getApiBase } from "../config/env";
 import { JiraBadge } from "./JiraPanel";
@@ -416,6 +416,7 @@ function AssigneeMenu({
               >
                 <Avatar
                   name={u.username || u.email}
+                  initials={initialsOf(u, u.email)}
                   src={`${getApiBase()}/api/users/${u.user_id}/avatar`}
                   size={22}
                 />
@@ -2139,13 +2140,11 @@ export default function Tasks({
   const assigneeInfo = (task: Task) =>
     personInfo(task.assignee, task.assignee_id ?? null);
 
-  // Avatar + name for a person column, or a muted placeholder. With
-  // `withInitials`, someone with no picture shows their initials ("MG")
-  // instead of the silhouette (the Reporter column).
+  // Avatar + name for a person column, or a muted placeholder. Someone with
+  // no picture shows their initials ("MG").
   const personCell = (
     who: { name: string; userId: number | null; initials?: string } | null,
-    empty: string,
-    withInitials = false
+    empty: string
   ) =>
     who ? (
       <>
@@ -2157,7 +2156,7 @@ export default function Tasks({
               : undefined
           }
           size={22}
-          initials={withInitials ? who.initials : undefined}
+          initials={who.initials}
         />
         <span className="task-trow-assignee-name">{who.name}</span>
       </>
@@ -2193,6 +2192,7 @@ export default function Tasks({
                 : undefined
             }
             size={22}
+            initials={who.initials}
           />
         )}
         <select
@@ -2517,7 +2517,7 @@ export default function Tasks({
       case "reporter":
         return (
           <div key={key} className={`${cls} task-tcell--person`}>
-            {personCell(personInfo(task.assigned_by, null), "—", true)}
+            {personCell(personInfo(task.assigned_by, null), "—")}
           </div>
         );
       case "priority":
@@ -3176,6 +3176,7 @@ export default function Tasks({
                     {assigneeUser ? (
                       <Avatar
                         name={assigneeUser.username || assigneeUser.email}
+                        initials={initialsOf(assigneeUser, assigneeUser.email)}
                         src={`${getApiBase()}/api/users/${assigneeUser.user_id}/avatar`}
                         size={16}
                       />
@@ -3278,6 +3279,7 @@ export default function Tasks({
                     {reviewerUser ? (
                       <Avatar
                         name={reviewerUser.username || reviewerUser.email}
+                        initials={initialsOf(reviewerUser, reviewerUser.email)}
                         src={`${getApiBase()}/api/users/${reviewerUser.user_id}/avatar`}
                         size={16}
                       />

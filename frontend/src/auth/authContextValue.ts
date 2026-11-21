@@ -26,6 +26,9 @@ export type UserType = {
   // Null when the user signed up via OAuth without setting one. Cosmetic only,
   // never load-bearing.
   username?: string | null;
+  // For the initials on the user's own avatar when they have no photo.
+  first_name?: string | null;
+  last_name?: string | null;
   account_type: AccountType;
   effective_role?: string | null;
   role_label?: string | null;

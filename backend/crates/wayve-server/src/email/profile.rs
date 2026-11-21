@@ -41,7 +41,8 @@ pub async fn get_me(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
 
     let row = sqlx::query(
         r#"
-        SELECT u.id, u.email, u.account_type, u.organization_id, u.recovery_mode, u.theme_json,
+        SELECT u.id, u.email, u.first_name, u.last_name,
+               u.account_type, u.organization_id, u.recovery_mode, u.theme_json,
                u.avatar_path, u.chat_encrypt_files, u.meeting_alert_minutes,
                o.slug AS organization_slug, o.name AS organization_name,
                o.sprint_total_days AS organization_sprint_total_days
@@ -65,6 +66,9 @@ pub async fn get_me(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
 
     let id: i32 = row.get("id");
     let email: String = row.get("email");
+    // For the initials shown on the user's own avatar when they have no photo.
+    let first_name: Option<String> = row.try_get("first_name").ok().flatten();
+    let last_name: Option<String> = row.try_get("last_name").ok().flatten();
     let account_type: String = row.get("account_type");
     let organization_id: Option<i32> = row.try_get("organization_id").ok().flatten();
     let organization_slug: Option<String> = row.try_get("organization_slug").ok().flatten();
@@ -110,6 +114,8 @@ pub async fn get_me(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
     let response = serde_json::json!({
         "id": id,
         "email": email,
+        "first_name": first_name,
+        "last_name": last_name,
         "account_type": account_type,
         "effective_role": access.role,
         "role_label": access.role_label,
