@@ -106,6 +106,17 @@
   margin-bottom: 22px;
 }
 
+/* "* Required" under the Register subtitle: what the star in a field means. */
+.auth-required-note {
+  margin: -14px 0 14px;
+  font-size: var(--text-sm);
+  color: var(--color-text-generic-mid);
+}
+
+.auth-required-note span {
+  color: var(--color-danger, #dc2626);
+}
+
 /* INPUTS */
 .login-card input {
   margin-bottom: 14px;
@@ -126,6 +137,25 @@
     var(--color-brand-indigo-from) 45%,
     var(--color-border-generic)
   );
+}
+
+/* First and last name side by side (Register); stacked on narrow phones. */
+.auth-name-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.auth-name-row input {
+  min-width: 0;
+  width: 100%;
+}
+
+@media (max-width: 360px) {
+  .auth-name-row {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
 }
 
 .login-card input:focus {
