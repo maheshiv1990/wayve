@@ -68,18 +68,56 @@ fn google_redirect_uri(req: &HttpRequest, secrets: &Value) -> String {
         .to_string()
 }
 
-fn google_oauth_url(client_id: &str, redirect_uri: &str, scope: &str, state: &str) -> String {
+/// What a Google consent round is for, which decides how much it asks for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum GoogleGrant {
+    /// "Sign in with Google": only who the user is. These scopes are not
+    /// sensitive, so Google shows its normal screen, never the "Google hasn't
+    /// verified this app" warning.
+    SignIn,
+    /// Connecting a mailbox: Gmail, Calendar and Contacts, with a refresh token
+    /// so the sync worker keeps working offline.
+    Mailbox,
+}
+
+fn google_oauth_url(
+    client_id: &str,
+    redirect_uri: &str,
+    grant: GoogleGrant,
+    state: &str,
+) -> String {
     let mut url = reqwest::Url::parse("https://accounts.google.com/o/oauth2/v2/auth")
         .unwrap_or_else(|err| panic!("valid Google OAuth URL: {err}"));
-    url.query_pairs_mut()
+    let mut query = url.query_pairs_mut();
+    query
         .append_pair("client_id", client_id)
         .append_pair("redirect_uri", redirect_uri)
-        .append_pair("response_type", "code")
-        .append_pair("scope", scope)
-        .append_pair("access_type", "offline")
-        .append_pair("prompt", "consent")
-        .append_pair("state", state);
+        .append_pair("response_type", "code");
+    match grant {
+        GoogleGrant::SignIn => {
+            query
+                .append_pair("scope", sign_in_scope())
+                .append_pair("prompt", "select_account");
+        }
+        GoogleGrant::Mailbox => {
+            query
+                .append_pair("scope", gmail_scope())
+                .append_pair("access_type", "offline")
+                // `select_account` always shows Google's account chooser, so
+                // "Add account" can pick a second Gmail instead of silently
+                // reusing the one the browser is signed in to; `consent` keeps
+                // the refresh token.
+                .append_pair("prompt", "select_account consent");
+        }
+    }
+    query.append_pair("state", state);
+    drop(query);
     url.to_string()
+}
+
+fn sign_in_scope() -> &'static str {
+    "openid https://www.googleapis.com/auth/userinfo.email \
+     https://www.googleapis.com/auth/userinfo.profile"
 }
 
 fn gmail_scope() -> &'static str {
@@ -156,7 +194,7 @@ pub async fn gmail_connect_url(req: HttpRequest, pool: web::Data<PgPool>) -> imp
     };
 
     info!(target: "gmail", user_id, "gmail oauth connect flow start");
-    let url = google_oauth_url(client_id, &redirect_uri, gmail_scope(), &state);
+    let url = google_oauth_url(client_id, &redirect_uri, GoogleGrant::Mailbox, &state);
     HttpResponse::Ok().json(GmailConnectUrlResponse { url })
 }
 
@@ -207,7 +245,12 @@ pub async fn gmail_login(
     };
     info!(target: "gmail", signup = is_signup, "gmail oauth flow start");
 
-    let url = google_oauth_url(client_id, &redirect_uri, gmail_scope(), &state);
+    let grant = if is_signup {
+        GoogleGrant::SignIn
+    } else {
+        GoogleGrant::Mailbox
+    };
+    let url = google_oauth_url(client_id, &redirect_uri, grant, &state);
 
     HttpResponse::Found()
         .append_header(("Location", url))
@@ -423,29 +466,18 @@ pub async fn oauth_callback(
         }
     }
 
+    // Sign-in asks Google only who the user is (`GoogleGrant::SignIn`), so its
+    // token can't read mail and is never stored as a mailbox; the user connects
+    // Gmail separately from the Emails page.
+    //
     // Cross-user mailbox guard: never attach a second copy of a mailbox already
-    // owned by a different Wayve user. It must not block a login, though —
-    // completing OAuth proves the caller owns the Google identity — so sign-in
-    // logs them in and skips the conflicting mailbox, and only the explicit
-    // connect flow gets the hard `email_in_use` rejection.
-    let attach_mailbox = match crate::email::account::email_owned_by_other_user(
-        pool.get_ref(),
-        email,
-        user_id,
-    )
-    .await
-    {
-        Ok(Some(other_user_id)) => {
-            if is_signup {
-                warn!(
-                    target: "gmail",
-                    email,
-                    attempted_user = user_id,
-                    existing_user = other_user_id,
-                    "gmail owned by another user; signing in without (re)connecting the mailbox"
-                );
-                false
-            } else {
+    // owned by a different Wayve user.
+    let attach_mailbox = if is_signup {
+        false
+    } else {
+        match crate::email::account::email_owned_by_other_user(pool.get_ref(), email, user_id).await
+        {
+            Ok(Some(other_user_id)) => {
                 warn!(
                     target: "gmail",
                     email,
@@ -461,15 +493,15 @@ pub async fn oauth_callback(
                     ))
                     .finish();
             }
-        }
-        Ok(None) => true,
-        Err(e) => {
-            error!(
-                target: "gmail",
-                error = %e,
-                "duplicate-account precheck failed; failing open to existing upsert"
-            );
-            true
+            Ok(None) => true,
+            Err(e) => {
+                error!(
+                    target: "gmail",
+                    error = %e,
+                    "duplicate-account precheck failed; failing open to existing upsert"
+                );
+                true
+            }
         }
     };
 
@@ -616,4 +648,54 @@ pub async fn oauth_callback(
     }
 
     response.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params(url: &str) -> std::collections::HashMap<String, String> {
+        reqwest::Url::parse(url)
+            .unwrap_or_else(|e| panic!("url: {e}"))
+            .query_pairs()
+            .into_owned()
+            .collect()
+    }
+
+    #[test]
+    fn sign_in_asks_only_who_the_user_is() {
+        let p = params(&google_oauth_url(
+            "cid",
+            "https://x/cb",
+            GoogleGrant::SignIn,
+            "st",
+        ));
+        let scope = p.get("scope").cloned().unwrap_or_default();
+        assert!(scope.contains("userinfo.email"));
+        assert!(
+            !scope.contains("gmail"),
+            "sign-in must not ask for Gmail: {scope}"
+        );
+        assert!(!scope.contains("calendar") && !scope.contains("contacts"));
+        assert_eq!(p.get("access_type"), None);
+        assert_eq!(p.get("prompt").map(String::as_str), Some("select_account"));
+        assert_eq!(p.get("state").map(String::as_str), Some("st"));
+    }
+
+    #[test]
+    fn connecting_a_mailbox_asks_for_mail_offline_with_the_chooser() {
+        let p = params(&google_oauth_url(
+            "cid",
+            "https://x/cb",
+            GoogleGrant::Mailbox,
+            "st",
+        ));
+        let scope = p.get("scope").cloned().unwrap_or_default();
+        assert!(scope.contains("gmail.modify") && scope.contains("calendar.readonly"));
+        assert_eq!(p.get("access_type").map(String::as_str), Some("offline"));
+        assert_eq!(
+            p.get("prompt").map(String::as_str),
+            Some("select_account consent")
+        );
+    }
 }

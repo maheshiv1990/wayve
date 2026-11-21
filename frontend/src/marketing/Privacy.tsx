@@ -9,7 +9,7 @@ import "./privacy.css";
 // the "Google user data" sections below. Keep the scope table in sync with the
 // scopes requested in backend/crates/wayve-server/src/email/oauth_flow.rs.
 
-const EFFECTIVE_DATE = "October 25, 2026";
+const EFFECTIVE_DATE = "November 21, 2026";
 const CONTACT_EMAIL = "mahesh@hadalspace.com";
 const USER_DATA_POLICY_URL =
   "https://developers.google.com/terms/api-services-user-data-policy";
@@ -18,7 +18,7 @@ const GOOGLE_SCOPES: { scope: string; access: string; use: string }[] = [
   {
     scope: "userinfo.email",
     access: "The email address of the Google account you connect.",
-    use: "To identify the connected mailbox and confirm it matches the address you sign in with.",
+    use: "To identify each connected mailbox, so you can tell your mailboxes apart when you connect more than one, and, for organization accounts, to confirm it matches the address you sign in with.",
   },
   {
     scope: "gmail.readonly",
@@ -124,9 +124,14 @@ export default function Privacy() {
 
         <Section id="google-data" title="2. Information we access from Google">
           <p>
-            We access Google user data only after you connect your Google
-            account and grant permission on Google&rsquo;s consent screen. We
-            request the following permissions:
+            Signing in with Google shares only your name, email address and
+            profile photo with us; it does not give us access to your email,
+            calendar or contacts.
+          </p>
+          <p>
+            We access Google user data only after you connect a Google mailbox
+            from the Emails page and grant permission on Google&rsquo;s consent
+            screen. We request the following permissions:
           </p>
           <div className="legal-table-wrap">
             <table className="legal-table">
