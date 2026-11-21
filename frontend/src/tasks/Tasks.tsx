@@ -41,6 +41,7 @@ import { copyText } from "../utils/clipboard";
 import { useGlobalSearch } from "../search/SearchContext";
 import Modal from "../components/Modal";
 import Avatar from "../components/Avatar";
+import { initialsOf } from "./initials";
 import { useInSplitPane } from "../components/SplitPaneContext";
 import { getApiBase } from "../config/env";
 import { JiraBadge } from "./JiraPanel";
@@ -2123,7 +2124,7 @@ export default function Tasks({
   const personInfo = (
     rawEmail: string | null | undefined,
     knownId: number | null
-  ): { name: string; userId: number | null } | null => {
+  ): { name: string; userId: number | null; initials: string } | null => {
     const email = (rawEmail ?? "").trim();
     if (!email) return null;
     const match = assignableUsers.find(
@@ -2132,15 +2133,19 @@ export default function Tasks({
     return {
       name: match?.username || email,
       userId: match?.user_id ?? knownId,
+      initials: initialsOf(match, email),
     };
   };
   const assigneeInfo = (task: Task) =>
     personInfo(task.assignee, task.assignee_id ?? null);
 
-  // Avatar + name for a person column, or a muted placeholder.
+  // Avatar + name for a person column, or a muted placeholder. With
+  // `withInitials`, someone with no picture shows their initials ("MG")
+  // instead of the silhouette (the Reporter column).
   const personCell = (
-    who: { name: string; userId: number | null } | null,
-    empty: string
+    who: { name: string; userId: number | null; initials?: string } | null,
+    empty: string,
+    withInitials = false
   ) =>
     who ? (
       <>
@@ -2152,6 +2157,7 @@ export default function Tasks({
               : undefined
           }
           size={22}
+          initials={withInitials ? who.initials : undefined}
         />
         <span className="task-trow-assignee-name">{who.name}</span>
       </>
@@ -2511,7 +2517,7 @@ export default function Tasks({
       case "reporter":
         return (
           <div key={key} className={`${cls} task-tcell--person`}>
-            {personCell(personInfo(task.assigned_by, null), "—")}
+            {personCell(personInfo(task.assigned_by, null), "—", true)}
           </div>
         );
       case "priority":

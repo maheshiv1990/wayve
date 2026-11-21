@@ -124,6 +124,8 @@ export type AssignableUser = {
   user_id: number;
   email: string;
   username: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
 };
 
 export const getAssignableUsers = async () =>

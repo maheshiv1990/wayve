@@ -117,7 +117,7 @@ pub async fn assignable_users(req: HttpRequest, pool: web::Data<PgPool>) -> AppR
                 return Ok(HttpResponse::Ok().json(Vec::<serde_json::Value>::new()));
             };
             sqlx::query(
-                "SELECT id AS user_id, email, username
+                "SELECT id AS user_id, email, username, first_name, last_name
                  FROM users WHERE organization_id = $1 ORDER BY email",
             )
             .bind(org_id)
@@ -126,7 +126,7 @@ pub async fn assignable_users(req: HttpRequest, pool: web::Data<PgPool>) -> AppR
         }
         Scope::Platform => {
             sqlx::query(
-                "SELECT u.id AS user_id, u.email, u.username
+                "SELECT u.id AS user_id, u.email, u.username, u.first_name, u.last_name
                  FROM platform_members pm
                  JOIN users u ON u.id = pm.user_id
                  ORDER BY u.email",
@@ -143,7 +143,16 @@ pub async fn assignable_users(req: HttpRequest, pool: web::Data<PgPool>) -> AppR
             let user_id: i32 = row.get("user_id");
             let email: String = row.get("email");
             let username: Option<String> = row.try_get("username").ok().flatten();
-            serde_json::json!({ "user_id": user_id, "email": email, "username": username })
+            // For the board's initials avatars ("MG" for Mahesh Gunturi).
+            let first_name: Option<String> = row.try_get("first_name").ok().flatten();
+            let last_name: Option<String> = row.try_get("last_name").ok().flatten();
+            serde_json::json!({
+                "user_id": user_id,
+                "email": email,
+                "username": username,
+                "first_name": first_name,
+                "last_name": last_name,
+            })
         })
         .collect::<Vec<_>>();
 

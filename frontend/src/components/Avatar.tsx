@@ -4,19 +4,27 @@ import { PersonIcon } from "../icons";
 
 // The avatar API requires an Authorization header, which a plain <img src> can't
 // send, so the image is fetched with the Bearer token and rendered as a blob URL.
-// A failed fetch falls back to a neutral silhouette, never a name-derived initial
-// or color.
+// A failed fetch falls back to a neutral silhouette, never a name-derived color.
+// A caller may opt in to `initials` ("MG") in place of the silhouette; the
+// backing stays the same neutral gray either way.
 
 type AvatarProps = {
   /** Retained for API compatibility; used only for accessibility. */
   name?: string | null;
-  /** Falsy renders the silhouette only. */
+  /** Falsy renders the fallback only. */
   src?: string | null;
   size?: number;
   className?: string;
+  /** Shown instead of the silhouette when there is no picture. */
+  initials?: string | null;
 };
 
-export default function Avatar({ src, size = 32, className }: AvatarProps) {
+export default function Avatar({
+  src,
+  size = 32,
+  className,
+  initials,
+}: AvatarProps) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
 
   // The blob URL must be revoked on change and unmount or it leaks.
@@ -79,6 +87,17 @@ export default function Avatar({ src, size = 32, className }: AvatarProps) {
           height={size}
           style={{ width: "100%", height: "100%", objectFit: "cover" }}
         />
+      ) : initials ? (
+        <span
+          style={{
+            fontSize: Math.max(9, Math.round(size * 0.42)),
+            fontWeight: 600,
+            lineHeight: 1,
+            letterSpacing: "0.02em",
+          }}
+        >
+          {initials}
+        </span>
       ) : (
         <PersonIcon size={Math.round(size * 0.6)} />
       )}
