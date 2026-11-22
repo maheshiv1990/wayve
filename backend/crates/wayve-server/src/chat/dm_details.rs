@@ -41,7 +41,7 @@ struct PeerProfile {
     last_name: Option<String>,
     username: Option<String>,
     has_avatar: bool,
-    /// The status the person picked (active / dnd / away / hidden). Live
+    /// The status the person picked (active / dnd / away). Live
     /// online/offline still comes from the presence endpoint.
     chat_status: String,
     last_seen: Option<DateTime<Utc>>,
@@ -113,11 +113,6 @@ pub async fn get_peer_profile(
     })
     .collect();
 
-    // A peer who hid their status shows neither it nor when they were around.
-    let chat_status: String = row.get("chat_status");
-    let hidden = chat_status == crate::chat::presence::HIDDEN && peer_id != caller_id;
-    let last_seen: Option<DateTime<Utc>> = if hidden { None } else { row.get("last_seen") };
-
     Ok(HttpResponse::Ok().json(PeerProfile {
         id: row.get("id"),
         email: row.get("email"),
@@ -125,8 +120,8 @@ pub async fn get_peer_profile(
         last_name: row.get("last_name"),
         username: row.get("username"),
         has_avatar: row.get("has_avatar"),
-        chat_status,
-        last_seen,
+        chat_status: row.get("chat_status"),
+        last_seen: row.get("last_seen"),
         organization_name: row.get("organization_name"),
         member_since: utc(row.get("created_at")),
         shared_channels,

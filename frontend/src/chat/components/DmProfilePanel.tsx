@@ -35,8 +35,7 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 function presenceLabel(presence: PresenceInfo | null): string {
-  // They chose to hide their status, so say nothing about it.
-  if (!presence || presence.status === "hidden") return "";
+  if (!presence) return "";
   if (presence.online) return STATUS_LABEL[presence.status] ?? "Active";
   const seen = relativeTime(presence.lastSeen);
   return seen ? `Offline · last seen ${seen}` : "Offline";

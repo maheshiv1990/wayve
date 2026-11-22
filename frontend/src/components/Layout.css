@@ -260,10 +260,6 @@
 .profile-status-dot.away {
   background: #d97706;
 }
-.profile-status-dot.hidden {
-  background: transparent;
-  box-shadow: inset 0 0 0 2px var(--color-text-slate-light);
-}
 
 /* Your status on your avatar's corner. */
 .profile-avatar-wrap {
