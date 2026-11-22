@@ -3,6 +3,11 @@ import type { FormEvent } from "react";
 import { registerBusiness } from "../api/Auth";
 import { useNavigate, Link } from "react-router-dom";
 import PublicHeader from "../components/PublicHeader";
+import {
+  MIN_PASSWORD_LENGTH,
+  PASSWORD_LENGTH_MESSAGE,
+  passwordTooShort,
+} from "./passwordPolicy";
 import { usePublicTheme } from "../theme/usePublicTheme";
 import "./login.css"; // reuse auth-card styles
 
@@ -23,6 +28,10 @@ export default function RegisterBusiness() {
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
+    if (passwordTooShort(password)) {
+      setError(`${PASSWORD_LENGTH_MESSAGE}.`);
+      return;
+    }
     if (password !== confirmPassword) {
       setError("Passwords do not match.");
       return;
@@ -81,7 +90,7 @@ export default function RegisterBusiness() {
           />
           <input
             type="password"
-            placeholder="Password"
+            placeholder={`Password (at least ${MIN_PASSWORD_LENGTH} characters)`}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required

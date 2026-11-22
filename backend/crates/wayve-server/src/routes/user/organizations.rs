@@ -16,7 +16,7 @@ use crate::workspace::handler::ensure_default_team;
 use actix_web::{delete, patch};
 use tracing::{error, info, instrument, warn};
 use wayve_security::jwt::get_user_id_from_request;
-use wayve_security::password::hash_password;
+use wayve_security::password::{hash_password, meets_min_length, min_length_message};
 use wayve_security::rbac::{self, Permission, Role, Scope};
 
 #[derive(Deserialize)]
@@ -212,9 +212,9 @@ pub async fn admin_create_organization(
         if admin_username.is_some() || admin_email.is_some() || admin_password.is_some() {
             match (admin_username, admin_email.as_deref(), admin_password) {
                 (Some(username), Some(email), Some(password)) => {
-                    if password.len() < 6 {
+                    if !meets_min_length(password) {
                         return Ok(HttpResponse::BadRequest().json(serde_json::json!({
-                            "message": "Password must be at least 6 characters"
+                            "message": min_length_message()
                         })));
                     }
                     Some((
@@ -1421,9 +1421,9 @@ pub async fn admin_create_user(
         .map(str::trim)
         .filter(|value| !value.is_empty());
     let (plaintext_password, generated) = match supplied_password {
-        Some(value) if value.len() < 6 => {
+        Some(value) if !meets_min_length(value) => {
             return Ok(HttpResponse::BadRequest()
-                .json(serde_json::json!({ "message": "Password must be at least 6 characters" })));
+                .json(serde_json::json!({ "message": min_length_message() })));
         }
         Some(value) => (value.to_string(), false),
         None => (generate_temp_password(), true),

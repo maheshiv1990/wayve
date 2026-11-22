@@ -104,7 +104,7 @@ mod tests {
 
         let mut body = serde_json::json!({
             "email": new_email,
-            "password": "password123",
+            "password": "password-1234",
             "account_type": "platform_admin",
             "role": "member",
         });

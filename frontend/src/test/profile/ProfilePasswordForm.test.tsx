@@ -61,15 +61,18 @@ describe("profile password card", () => {
     );
     expect(screen.queryByLabelText("Current password")).toBeNull();
 
-    await user.type(screen.getByLabelText("Password"), "brand-new-1");
-    await user.type(screen.getByLabelText("Confirm password"), "brand-new-1");
+    await user.type(screen.getByLabelText("Password"), "brand-new-pass-1");
+    await user.type(
+      screen.getByLabelText("Confirm password"),
+      "brand-new-pass-1"
+    );
     await user.click(screen.getByRole("button", { name: "Create password" }));
 
     await waitFor(() =>
       expect(changePassword).toHaveBeenCalledWith(
         "me@x.test",
         null,
-        "brand-new-1",
+        "brand-new-pass-1",
         null
       )
     );

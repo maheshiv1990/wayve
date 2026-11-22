@@ -13,7 +13,7 @@
 #
 # Usage:
 #   scripts/seed_rbac_users.sh
-#   SEED_PASSWORD=secret123 scripts/seed_rbac_users.sh
+#   SEED_PASSWORD=secret-pass-123 scripts/seed_rbac_users.sh
 #   DATABASE_URL=postgres://user:pass@host:5432/db scripts/seed_rbac_users.sh
 #
 # Without DATABASE_URL it runs against the local dev Postgres container

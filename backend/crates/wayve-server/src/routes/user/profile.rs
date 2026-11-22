@@ -445,11 +445,9 @@ pub async fn change_password(
         None => return Ok(HttpResponse::Unauthorized().finish()),
     };
 
-    if let Err(e) = precheck_new_credential(
-        data.new_credential.as_ref(),
-        data.new_password.as_deref(),
-        6,
-    ) {
+    if let Err(e) =
+        precheck_new_credential(data.new_credential.as_ref(), data.new_password.as_deref())
+    {
         return Ok(HttpResponse::BadRequest().json(serde_json::json!({ "message": e.to_string() })));
     }
 
@@ -509,12 +507,7 @@ pub async fn change_password(
         })));
     }
 
-    let cred = store_credential(
-        data.new_credential.as_ref(),
-        data.new_password.as_deref(),
-        6,
-    )
-    .await?;
+    let cred = store_credential(data.new_credential.as_ref(), data.new_password.as_deref()).await?;
 
     let mut tx = pool.get_ref().begin().await?;
     set_user_credential(&mut *tx, user_id, &cred).await?;

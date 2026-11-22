@@ -6,6 +6,7 @@ import {
   type AdminOrganization,
 } from "../api/admin";
 import { useAuth } from "../auth/useAuth";
+import { MIN_PASSWORD_LENGTH, passwordTooShort } from "../auth/passwordPolicy";
 import { hasPermission } from "../auth/permissions";
 import { formatBytes } from "../utils/bytes";
 import OrganizationDetailDrawer from "./OrganizationDetailDrawer";
@@ -61,8 +62,10 @@ export default function PlatformEnterprises() {
       );
       return;
     }
-    if (ownerPassword.length < 6) {
-      setCreateError("Owner password must be at least 6 characters.");
+    if (passwordTooShort(ownerPassword)) {
+      setCreateError(
+        `Owner password must be at least ${MIN_PASSWORD_LENGTH} characters.`
+      );
       return;
     }
     // The backend wants username, email, and password together; derive the
@@ -164,7 +167,7 @@ export default function PlatformEnterprises() {
                 className="u-form-control"
                 value={ownerPassword}
                 onChange={(e) => setOwnerPassword(e.target.value)}
-                placeholder="at least 6 characters · share it with the owner"
+                placeholder={`at least ${MIN_PASSWORD_LENGTH} characters · share it with the owner`}
                 autoComplete="new-password"
                 required
               />

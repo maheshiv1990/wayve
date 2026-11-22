@@ -3,6 +3,11 @@ import type { FormEvent } from "react";
 import { register } from "../api/Auth";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { getApiBase } from "../config";
+import {
+  MIN_PASSWORD_LENGTH,
+  PASSWORD_LENGTH_MESSAGE,
+  passwordTooShort,
+} from "./passwordPolicy";
 import PublicHeader from "../components/PublicHeader";
 import { usePublicTheme } from "../theme/usePublicTheme";
 import "./login.css"; // ✅ reuse styles
@@ -38,6 +43,11 @@ export default function Register() {
     // `required` lets spaces through; a name of only spaces isn't one.
     if (!firstName.trim() || !lastName.trim()) {
       setError("Please enter your first and last name.");
+      return;
+    }
+
+    if (passwordTooShort(password)) {
+      setError(`${PASSWORD_LENGTH_MESSAGE}.`);
       return;
     }
 
@@ -111,7 +121,7 @@ export default function Register() {
 
           <input
             type="password"
-            placeholder="Password"
+            placeholder={`Password (at least ${MIN_PASSWORD_LENGTH} characters)`}
             aria-label="Password"
             autoComplete="new-password"
             value={password}

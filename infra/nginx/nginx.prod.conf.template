@@ -3,6 +3,10 @@
 events {}
 
 http {
+    # Send `Server: nginx` without the version, on every response and error
+    # page, so scanners can't match the exact release against known CVEs.
+    server_tokens off;
+
     access_log /var/log/nginx/access.log;
     error_log /var/log/nginx/error.log warn;
 

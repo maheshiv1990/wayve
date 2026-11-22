@@ -1,6 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
+import {
+  MIN_PASSWORD_LENGTH,
+  PASSWORD_LENGTH_MESSAGE,
+  passwordTooShort,
+} from "../auth/passwordPolicy";
 import { rewrapMemberForPasswordReset } from "../orgKeys/ownerImpersonate";
 import { resetMemberPassword } from "../orgKeys/api";
 import {
@@ -154,8 +159,8 @@ export default function MembersRolesPanel(props: Props) {
   const submitResetPassword = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!resetTarget || props.scope !== "organization" || !user) return;
-    if (resetPassword.length < 8) {
-      setResetError("Temp password must be at least 8 characters.");
+    if (passwordTooShort(resetPassword)) {
+      setResetError(`${PASSWORD_LENGTH_MESSAGE}.`);
       return;
     }
     setResetBusy(true);
@@ -392,7 +397,7 @@ export default function MembersRolesPanel(props: Props) {
                   onChange={(e) => setResetPassword(e.target.value)}
                   autoFocus
                   required
-                  minLength={8}
+                  minLength={MIN_PASSWORD_LENGTH}
                   style={{
                     width: "100%",
                     padding: "8px 10px",
