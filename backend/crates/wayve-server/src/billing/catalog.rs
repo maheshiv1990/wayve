@@ -24,7 +24,8 @@ pub struct PlanDef {
     pub features: &'static [&'static str],
 }
 
-/// The canonical plan lineup. Order here is the display order.
+/// The canonical plan lineup. Order here is the display order: a free personal
+/// plan, a free organization plan, Advanced Organization, and Enterprise.
 pub const PLAN_CATALOG: &[PlanDef] = &[
     PlanDef {
         code: "basic_user",
@@ -45,58 +46,21 @@ pub const PLAN_CATALOG: &[PlanDef] = &[
         ],
     },
     PlanDef {
-        code: "advance_user",
-        name: "Advanced Personal",
-        description: "Paid personal plan with higher limits.",
-        audience: "personal",
-        tier: "personal",
-        amount_cents: 700,
-        storage_limit_bytes: 10_737_418_240, // 10 GiB
-        seat_limit: 1,
-        rate_limit_per_min: 300,
-        monthly_quota: 500_000,
-        features: &[
-            "10 GB encrypted storage",
-            "Unlimited daily emails",
-            "1,000 encrypt/decrypt ops per day",
-            "Priority email sync",
-        ],
-    },
-    PlanDef {
         code: "business_startups",
         name: "Organization",
-        description: "Free plan for small teams to evaluate org features.",
+        description: "Free plan for teams up to 25 members.",
         audience: "organization",
         tier: "startups",
         amount_cents: 0,
-        storage_limit_bytes: 5_368_709_120, // 5 GiB
-        seat_limit: 5,
-        rate_limit_per_min: 120,
-        monthly_quota: 100_000,
-        features: &[
-            "Up to 5 members",
-            "5 GB shared storage",
-            "Shared org workspace",
-            "Admin & billing controls",
-        ],
-    },
-    PlanDef {
-        code: "business_basic",
-        name: "Basic",
-        description: "Affordable plan for small organizations up to 25 members.",
-        audience: "organization",
-        tier: "business",
-        amount_cents: 500,
-        storage_limit_bytes: 107_374_182_400, // 100 GiB
+        storage_limit_bytes: 26_843_545_600, // 25 GiB
         seat_limit: 25,
         rate_limit_per_min: 600,
         monthly_quota: 1_000_000,
         features: &[
             "Up to 25 members",
-            "100 GB shared storage",
+            "25 GB shared storage",
             "Shared org workspace",
             "Admin & billing controls",
-            "Fully encrypted",
         ],
     },
     PlanDef {
@@ -136,6 +100,12 @@ pub const PLAN_CATALOG: &[PlanDef] = &[
         ],
     },
 ];
+
+/// Plans no longer offered. The startup sync hides them (`is_active = false`),
+/// so pricing and checkout drop them, while anyone already subscribed keeps
+/// their limits: entitlements read the subscribed plan row whether or not it is
+/// still offered. Their rows stay in `plans` for that reason.
+pub const RETIRED_PLAN_CODES: &[&str] = &["advance_user", "business_basic", "most_advance_user"];
 
 /// The zero-cost plan for an audience, used as the baseline when an owner has no
 /// active subscription. Unknown audiences fall back to the first catalog entry.

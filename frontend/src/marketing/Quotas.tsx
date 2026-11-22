@@ -18,10 +18,10 @@ const COPY: Record<
     tagline: "Personal projects, evaluation, and tinkering.",
     cta: "Already included",
   },
-  advance_user: {
-    headline: planName("advance_user"),
-    tagline: "Hobby apps and weekend automations.",
-    cta: "Upgrade",
+  business_startups: {
+    headline: planName("business_startups"),
+    tagline: "Team integrations for organizations up to 25 members.",
+    cta: "Get started",
     highlight: true,
   },
   organization: {
