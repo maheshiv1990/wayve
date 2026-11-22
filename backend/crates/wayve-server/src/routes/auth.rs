@@ -714,7 +714,8 @@ pub async fn reset_password(pool: web::Data<PgPool>, data: web::Json<ResetInput>
 // PBKDF2-derived key: a passing auth tag can only mean the mnemonic is right.
 //
 // Hazard: each request runs a deliberately expensive 600,000-iteration PBKDF2, so it
-// must stay rate-limited (nginx, or a per-email throttle table) or it is a free DoS.
+// must stay rate-limited or it is a free DoS. It is: `auth_limit_rule` in
+// middleware/rate_limit.rs (per IP), and the derivation runs off the request workers.
 #[derive(Deserialize)]
 pub struct RecoverWithMnemonicInput {
     pub email: String,
@@ -802,8 +803,20 @@ pub async fn recover_with_mnemonic(
                 .json(serde_json::json!({ "message": "Invalid recovery phrase" })));
         }
     };
-    let mut key_bytes = [0u8; 32];
-    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(&entropy, PBKDF2_SALT, PBKDF2_ITERATIONS, &mut key_bytes);
+    // On the blocking pool: run inline, each call would hold one of the few
+    // request workers for the whole derivation and stall every other request.
+    let key_bytes = tokio::task::spawn_blocking(move || {
+        let mut key_bytes = [0u8; 32];
+        pbkdf2::pbkdf2_hmac::<sha2::Sha256>(
+            &entropy,
+            PBKDF2_SALT,
+            PBKDF2_ITERATIONS,
+            &mut key_bytes,
+        );
+        key_bytes
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("recovery pbkdf2 spawn_blocking failed: {e}")))?;
 
     let iv = match B64.decode(&iv_b64) {
         Ok(v) if v.len() == 12 => v,

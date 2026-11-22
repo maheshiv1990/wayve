@@ -56,6 +56,12 @@ fn auth_limit_rule(method: &str, path: &str) -> Option<LimitRule> {
             max_requests: 5,
             window_secs: 600,
         }),
+        // Each call runs a 600,000-iteration PBKDF2 (see recover_with_mnemonic);
+        // a real recovery is one or two tries.
+        "/api/auth/recover-with-mnemonic" => Some(LimitRule {
+            max_requests: 5,
+            window_secs: 900,
+        }),
         // Anonymous visit beacon: generous, but bounded to deter abuse.
         "/api/visits" => Some(LimitRule {
             max_requests: 120,
@@ -246,6 +252,9 @@ mod tests {
         assert!(auth_limit_rule("POST", "/api/register-business").is_some());
         assert!(auth_limit_rule("POST", "/api/resend-verification").is_some());
         assert!(auth_limit_rule("GET", "/api/login").is_none());
+        let recover = auth_limit_rule("POST", "/api/auth/recover-with-mnemonic")
+            .unwrap_or_else(|| panic!("recover-with-mnemonic must be limited"));
+        assert_eq!((recover.max_requests, recover.window_secs), (5, 900));
         assert!(auth_limit_rule("POST", "/api/files/upload").is_none());
     }
 
