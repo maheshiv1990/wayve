@@ -9,6 +9,8 @@ struct EmailListView: View {
     @State private var searchText = ""
     @State private var composing = false
     @State private var creatingLabel = false
+    /// The ☰ side panel: mailboxes, folders and labels.
+    @State private var showingDrawer = false
     /// "Add mailbox" was tapped: which provider to sign in with.
     @State private var choosingProvider = false
     @State private var connectError: String?
@@ -75,6 +77,8 @@ struct EmailListView: View {
                     Text(store.errorMessage ?? "")
                 }
         }
+        // Over the whole screen, top bar included, like a side panel.
+        .overlay { drawerOverlay }
         .background {
             GeometryReader { proxy in
                 Color.clear
@@ -161,58 +165,39 @@ struct EmailListView: View {
         }
     }
 
-    /// ☰: switch folder, like the web inbox's sidebar.
+    /// ☰: opens the side panel.
     private var folderMenu: some View {
-        Menu {
-            Section {
-                ForEach(MailFolder.allCases) { folder in
-                    Button { store.show(folder) } label: {
-                        let current = store.label == nil && store.folder == folder
-                        Label(folder.title, systemImage: current ? "checkmark" : folder.systemImage)
-                    }
-                }
-            }
-            // Which mailbox to list, as the web inbox's Accounts list.
-            Section("Mailboxes") {
-                if store.accounts.count > 1 {
-                    Button { store.show(mailbox: nil) } label: {
-                        Label(mailboxTitle("All mailboxes", unread: store.unreadTotal),
-                              systemImage: store.accountID == nil ? "checkmark" : "tray.2")
-                    }
-                    ForEach(store.accounts) { account in
-                        Button { store.show(mailbox: account.id) } label: {
-                            Label(mailboxTitle(account.label, unread: account.unreadCount ?? 0),
-                                  systemImage: store.accountID == account.id ? "checkmark" : "envelope")
-                        }
-                    }
-                }
-                if store.canAddMailboxes {
-                    Button { choosingProvider = true } label: {
-                        Label("Add mailbox", systemImage: "plus")
-                    }
-                }
-            }
-            // A line, then the mailboxes' own labels, as in Gmail's sidebar.
-            Section("Labels") {
-                Button { creatingLabel = true } label: {
-                    Label("New label", systemImage: "plus")
-                }
-                .disabled(store.accounts.isEmpty)
-                ForEach(store.labels) { label in
-                    Button { store.show(label) } label: {
-                        Label(labelTitle(label), systemImage: store.label == label ? "checkmark" : "tag")
-                    }
-                }
-            }
+        Button {
+            withAnimation(.easeOut(duration: 0.22)) { showingDrawer = true }
         } label: {
             Image(systemName: "line.3.horizontal")
         }
-        .accessibilityLabel("Folders")
+        .accessibilityLabel("Mailboxes and folders")
     }
 
-    /// "work@gmail.com (3)": a mailbox and its unread inbox mail.
-    private func mailboxTitle(_ name: String, unread: Int) -> String {
-        unread > 0 ? "\(name) (\(unread))" : name
+    @ViewBuilder
+    private var drawerOverlay: some View {
+        if showingDrawer {
+            ZStack(alignment: .leading) {
+                Color.black.opacity(0.25)
+                    .ignoresSafeArea()
+                    .onTapGesture { closeDrawer() }
+                    .transition(.opacity)
+                MailDrawer(
+                    store: store,
+                    onConnect: { closeDrawer(); choosingProvider = true },
+                    onCompose: { closeDrawer(); composing = true },
+                    onNewLabel: { closeDrawer(); creatingLabel = true },
+                    onClose: closeDrawer
+                )
+                .frame(width: min(barWidth * 0.8, 340))
+                .transition(.move(edge: .leading))
+            }
+        }
+    }
+
+    private func closeDrawer() {
+        withAnimation(.easeIn(duration: 0.18)) { showingDrawer = false }
     }
 
     /// A label's name, with its mailbox when several are connected.
@@ -345,5 +330,117 @@ struct EmailRow: View {
             return date.formatted(.dateTime.month(.abbreviated).day())
         }
         return date.formatted(date: .numeric, time: .omitted)
+    }
+}
+
+/// The ☰ side panel, like the web inbox's sidebar: the connected mailboxes
+/// first (all of them or one), then New email, the folders and the labels.
+/// Rows span the panel, so a long address stays on one line.
+private struct MailDrawer: View {
+    @ObservedObject var store: EmailsStore
+    let onConnect: () -> Void
+    let onCompose: () -> Void
+    let onNewLabel: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Email")
+                    .font(.headline)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
+
+                if store.accounts.count > 1 {
+                    row("All mailboxes", icon: "tray.2", count: store.unreadTotal,
+                        selected: store.accountID == nil) { pick(mailbox: nil) }
+                }
+                ForEach(store.accounts) { account in
+                    row(account.label, icon: "envelope", count: account.unreadCount ?? 0,
+                        selected: store.accountID == account.id
+                            || (store.accountID == nil && store.accounts.count == 1),
+                        middleTruncate: true) { pick(mailbox: account.id) }
+                }
+                if store.canAddMailboxes {
+                    row(store.accounts.isEmpty ? "Connect a mailbox" : "Connect another account",
+                        icon: "plus", action: onConnect)
+                }
+
+                Button(action: onCompose) {
+                    Label("New email", systemImage: "square.and.pencil")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .background(Capsule().strokeBorder(Color(.separator)))
+                }
+                .buttonStyle(.plain)
+                .disabled(store.accounts.isEmpty)
+                .padding(.vertical, 12)
+
+                ForEach(MailFolder.allCases) { folder in
+                    row(folder.title, icon: folder.systemImage,
+                        selected: store.label == nil && store.folder == folder) {
+                        store.show(folder)
+                        onClose()
+                    }
+                }
+
+                Text("Labels")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 16)
+                    .padding(.bottom, 4)
+                if !store.accounts.isEmpty {
+                    row("New label", icon: "plus", action: onNewLabel)
+                }
+                ForEach(store.labels) { label in
+                    row(store.accounts.count > 1 ? "\(label.name) · \(label.accountEmail)" : label.name,
+                        icon: "tag", selected: store.label == label) {
+                        store.show(label)
+                        onClose()
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 16)
+        }
+        .frame(maxHeight: .infinity)
+        .background(Color(.systemBackground))
+        .shadow(color: .black.opacity(0.15), radius: 12, x: 4)
+    }
+
+    private func pick(mailbox id: Int?) {
+        store.show(mailbox: id)
+        onClose()
+    }
+
+    /// One full-width row: icon, title on one line, unread count on the right.
+    private func row(_ title: String, icon: String, count: Int = 0, selected: Bool = false,
+                     middleTruncate: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: selected ? "checkmark" : icon)
+                    .foregroundStyle(selected ? Color.accentColor : .secondary)
+                    .frame(width: 22)
+                Text(title)
+                    .lineLimit(1)
+                    .truncationMode(middleTruncate ? .middle : .tail)
+                Spacer(minLength: 8)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(selected ? Color(.secondarySystemFill) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
