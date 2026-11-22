@@ -186,7 +186,6 @@ struct EmailListView: View {
                 MailDrawer(
                     store: store,
                     onConnect: { closeDrawer(); choosingProvider = true },
-                    onCompose: { closeDrawer(); composing = true },
                     onNewLabel: { closeDrawer(); creatingLabel = true },
                     onClose: closeDrawer
                 )
@@ -334,12 +333,11 @@ struct EmailRow: View {
 }
 
 /// The ☰ side panel, like the web inbox's sidebar: the connected mailboxes
-/// first (all of them or one), then New email, the folders and the labels.
+/// first (all of them or one), then the folders and the labels.
 /// Rows span the panel, so a long address stays on one line.
 private struct MailDrawer: View {
     @ObservedObject var store: EmailsStore
     let onConnect: () -> Void
-    let onCompose: () -> Void
     let onNewLabel: () -> Void
     let onClose: () -> Void
 
@@ -366,16 +364,8 @@ private struct MailDrawer: View {
                         icon: "plus", action: onConnect)
                 }
 
-                Button(action: onCompose) {
-                    Label("New email", systemImage: "square.and.pencil")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .background(Capsule().strokeBorder(Color(.separator)))
-                }
-                .buttonStyle(.plain)
-                .disabled(store.accounts.isEmpty)
-                .padding(.vertical, 12)
+                Divider()
+                    .padding(.vertical, 8)
 
                 ForEach(MailFolder.allCases) { folder in
                     row(folder.title, icon: folder.systemImage,
