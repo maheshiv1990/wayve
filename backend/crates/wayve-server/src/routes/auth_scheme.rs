@@ -18,7 +18,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use tracing::{instrument, warn};
-use wayve_security::password::hash_password;
+use wayve_security::password::{hash_password, meets_min_length, min_length_message};
 
 pub(crate) const SCHEME_LEGACY: i16 = 1;
 pub(crate) const SCHEME_AUTH_KEY: i16 = 2;
@@ -58,29 +58,25 @@ pub(crate) fn validate_derived(cred: &DerivedCredential) -> std::result::Result<
 
 /// Cheap validation of a new credential before any token, envelope or current-
 /// password check, so a malformed request fails fast without spending a bcrypt.
-/// `min_legacy_len` matches the `store_credential` call that follows.
+/// Applies the same [`MIN_PASSWORD_LEN`](wayve_security::password::MIN_PASSWORD_LEN) rule as `store_credential`.
 pub(crate) fn precheck_new_credential(
     derived: Option<&DerivedCredential>,
     legacy_password: Option<&str>,
-    min_legacy_len: usize,
 ) -> std::result::Result<(), AppError> {
     match (derived, legacy_password) {
         (Some(cred), _) => validate_derived(cred),
-        (None, Some(pw)) if pw.len() >= min_legacy_len => Ok(()),
-        _ => Err(AppError::BadRequest(format!(
-            "Password must be at least {min_legacy_len} characters"
-        ))),
+        (None, Some(pw)) if meets_min_length(pw) => Ok(()),
+        _ => Err(AppError::BadRequest(min_length_message())),
     }
 }
 
 /// Hash a new credential for storage: the derived one when present (scheme 2),
-/// otherwise the legacy raw password (scheme 1). `min_legacy_len` is the
-/// endpoint's password-length rule, which only the legacy path can enforce —
-/// for scheme 2 the browser checks it before deriving.
+/// otherwise the legacy raw password (scheme 1). Only the legacy path can
+/// enforce [`MIN_PASSWORD_LEN`](wayve_security::password::MIN_PASSWORD_LEN); for scheme 2 the browser checks it before
+/// deriving, because the password never reaches the server.
 pub(crate) async fn store_credential(
     derived: Option<&DerivedCredential>,
     legacy_password: Option<&str>,
-    min_legacy_len: usize,
 ) -> std::result::Result<StoredCredential, AppError> {
     if let Some(cred) = derived {
         validate_derived(cred)?;
@@ -91,14 +87,12 @@ pub(crate) async fn store_credential(
         });
     }
     match legacy_password {
-        Some(pw) if pw.len() >= min_legacy_len => Ok(StoredCredential {
+        Some(pw) if meets_min_length(pw) => Ok(StoredCredential {
             hash: hash_password(pw).await?,
             scheme: SCHEME_LEGACY,
             salt: None,
         }),
-        Some(_) => Err(AppError::BadRequest(format!(
-            "Password must be at least {min_legacy_len} characters"
-        ))),
+        Some(_) => Err(AppError::BadRequest(min_length_message())),
         None => Err(AppError::BadRequest("A password is required".into())),
     }
 }

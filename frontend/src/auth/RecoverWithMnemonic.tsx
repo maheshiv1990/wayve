@@ -17,6 +17,11 @@ import {
 } from "../crypto/mnemonic";
 import { unwrapKeysFromRecovery } from "../crypto/recovery";
 import { logger } from "../utils/logger";
+import {
+  MIN_PASSWORD_LENGTH,
+  PASSWORD_LENGTH_MESSAGE,
+  passwordTooShort,
+} from "./passwordPolicy";
 import "./login.css";
 
 export default function RecoverWithMnemonicPage() {
@@ -32,8 +37,8 @@ export default function RecoverWithMnemonicPage() {
     e.preventDefault();
     setError("");
 
-    if (newPassword.length < 6) {
-      setError("Password must be at least 6 characters.");
+    if (passwordTooShort(newPassword)) {
+      setError(`${PASSWORD_LENGTH_MESSAGE}.`);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -144,7 +149,7 @@ export default function RecoverWithMnemonicPage() {
           autoComplete="new-password"
           value={newPassword}
           onChange={(e) => setNewPassword(e.target.value)}
-          minLength={6}
+          minLength={MIN_PASSWORD_LENGTH}
           required
         />
         <input
@@ -153,7 +158,7 @@ export default function RecoverWithMnemonicPage() {
           autoComplete="new-password"
           value={confirmPassword}
           onChange={(e) => setConfirmPassword(e.target.value)}
-          minLength={6}
+          minLength={MIN_PASSWORD_LENGTH}
           required
         />
 

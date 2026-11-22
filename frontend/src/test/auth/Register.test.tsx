@@ -6,6 +6,8 @@ import Register from "../../auth/Register";
 import { AuthProvider } from "../../auth/AuthContext";
 import { clearAuthToken, getAuthToken } from "../../auth/token";
 
+const PASSWORD_FIELD = "Password (at least 12 characters)";
+
 vi.mock("../../api/Auth", () => ({
   getMe: vi.fn().mockResolvedValue({ ok: false, status: 401 }),
   logout: vi.fn(),
@@ -49,10 +51,13 @@ describe("Register page", () => {
     await userEvent.type(screen.getByPlaceholderText("First name *"), "Ann");
     await userEvent.type(screen.getByPlaceholderText("Last name *"), "Lee");
     await userEvent.type(screen.getByPlaceholderText("Email *"), "x@y.z");
-    await userEvent.type(screen.getByPlaceholderText("Password"), "secret123");
+    await userEvent.type(
+      screen.getByPlaceholderText(PASSWORD_FIELD),
+      "secret-pass-123"
+    );
     await userEvent.type(
       screen.getByPlaceholderText("Confirm Password"),
-      "secret123"
+      "secret-pass-123"
     );
     await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
 
@@ -61,8 +66,8 @@ describe("Register page", () => {
     await waitFor(() => {
       expect(apiRegister).toHaveBeenCalledWith(
         "x@y.z",
-        "secret123",
-        "secret123",
+        "secret-pass-123",
+        "secret-pass-123",
         "full",
         { firstName: "Ann", lastName: "Lee" }
       );
@@ -87,7 +92,7 @@ describe("Register page", () => {
       "First name *",
       "Last name *",
       "Email *",
-      "Password",
+      PASSWORD_FIELD,
       "Confirm Password",
     ]);
   });
@@ -97,10 +102,13 @@ describe("Register page", () => {
     await userEvent.type(screen.getByPlaceholderText("First name *"), "   ");
     await userEvent.type(screen.getByPlaceholderText("Last name *"), "Lee");
     await userEvent.type(screen.getByPlaceholderText("Email *"), "a@b.c");
-    await userEvent.type(screen.getByPlaceholderText("Password"), "abc123");
+    await userEvent.type(
+      screen.getByPlaceholderText(PASSWORD_FIELD),
+      "abc-pass-1234"
+    );
     await userEvent.type(
       screen.getByPlaceholderText("Confirm Password"),
-      "abc123"
+      "abc-pass-1234"
     );
     await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
 
@@ -115,7 +123,10 @@ describe("Register page", () => {
     await userEvent.type(screen.getByPlaceholderText("First name *"), "Ann");
     await userEvent.type(screen.getByPlaceholderText("Last name *"), "Lee");
     await userEvent.type(screen.getByPlaceholderText("Email *"), "a@b.c");
-    await userEvent.type(screen.getByPlaceholderText("Password"), "abc123");
+    await userEvent.type(
+      screen.getByPlaceholderText(PASSWORD_FIELD),
+      "abc-pass-1234"
+    );
     await userEvent.type(
       screen.getByPlaceholderText("Confirm Password"),
       "different"
@@ -124,6 +135,27 @@ describe("Register page", () => {
 
     expect(
       await screen.findByText(/passwords do not match/i)
+    ).toBeInTheDocument();
+    expect(apiRegister).not.toHaveBeenCalled();
+  });
+
+  it("rejects a password under 12 characters without calling API", async () => {
+    renderAt(["/register"]);
+    await userEvent.type(screen.getByPlaceholderText("First name *"), "Ann");
+    await userEvent.type(screen.getByPlaceholderText("Last name *"), "Lee");
+    await userEvent.type(screen.getByPlaceholderText("Email *"), "a@b.c");
+    await userEvent.type(
+      screen.getByPlaceholderText(PASSWORD_FIELD),
+      "elevenchars"
+    );
+    await userEvent.type(
+      screen.getByPlaceholderText("Confirm Password"),
+      "elevenchars"
+    );
+    await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
+
+    expect(
+      await screen.findByText(/at least 12 characters/i)
     ).toBeInTheDocument();
     expect(apiRegister).not.toHaveBeenCalled();
   });

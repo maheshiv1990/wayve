@@ -6,6 +6,11 @@ import {
 } from "../api/admin";
 import { slugify, getEmailDomain } from "../auth/accountHome";
 import { useAuth } from "../auth/useAuth";
+import {
+  MIN_PASSWORD_LENGTH,
+  PASSWORD_LENGTH_MESSAGE,
+  passwordTooShort,
+} from "../auth/passwordPolicy";
 import { hasPermission, ROLE_LABELS, type Role } from "../auth/permissions";
 import MembersRolesPanel from "./MembersRolesPanel";
 import "./admin-ui.css";
@@ -73,6 +78,12 @@ export default function OrganizationMembers() {
     event.preventDefault();
     setCreateError("");
     setCreateSuccess("");
+    // Check before mailing a code, so a short password isn't found out only
+    // after the admin has gone to fetch it.
+    if (passwordTooShort(password)) {
+      setCreateError(PASSWORD_LENGTH_MESSAGE);
+      return;
+    }
     setSending(true);
 
     try {
@@ -197,8 +208,8 @@ export default function OrganizationMembers() {
                   type="password"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  placeholder="At least 6 characters"
-                  minLength={6}
+                  placeholder={`At least ${MIN_PASSWORD_LENGTH} characters`}
+                  minLength={MIN_PASSWORD_LENGTH}
                   required
                 />
               </label>

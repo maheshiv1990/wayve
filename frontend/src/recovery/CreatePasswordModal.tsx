@@ -7,9 +7,11 @@
 import { useState } from "react";
 import { changePassword } from "../api/Auth";
 import { buildLoginWrapForPassword } from "../orgKeys/memberLogin";
+import {
+  PASSWORD_LENGTH_MESSAGE,
+  passwordTooShort,
+} from "../auth/passwordPolicy";
 import "./recoverySeedModal.css";
-
-const MIN_LENGTH = 6;
 
 interface Props {
   userId: number;
@@ -24,8 +26,8 @@ export default function CreatePasswordModal({ userId, email, onDone }: Props) {
   const [saving, setSaving] = useState(false);
 
   const submit = async () => {
-    if (password.length < MIN_LENGTH) {
-      setError(`Password must be at least ${MIN_LENGTH} characters`);
+    if (passwordTooShort(password)) {
+      setError(PASSWORD_LENGTH_MESSAGE);
       return;
     }
     if (password !== confirm) {

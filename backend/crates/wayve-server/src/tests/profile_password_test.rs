@@ -103,4 +103,35 @@ mod tests {
         let body: Value = actix_test::call_and_read_body_json(&app, req).await;
         assert_eq!(body["has_password"], true);
     }
+
+    // An existing user whose password predates the 12-character rule still proves
+    // it with the old one, but can only replace it with one of 12 or more.
+    #[actix_web::test]
+    async fn new_password_needs_twelve_characters_even_for_old_users() {
+        let pool = test_pool().await;
+        let app = app!(pool);
+        let email = random_email();
+        let old = "short-pw-11"; // 11 characters, allowed before the rule
+        let id = insert_local_user(&pool, &email, old).await;
+
+        let change = |new_password: &str| {
+            actix_test::TestRequest::post()
+                .uri("/profile/password")
+                .insert_header(bearer(id, &email))
+                .set_json(json!({ "current_password": old, "new_password": new_password }))
+                .to_request()
+        };
+
+        let resp = actix_test::call_service(&app, change("eleven-char")).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body: Value = actix_test::read_body_json(resp).await;
+        assert_eq!(body["message"], "Password must be at least 12 characters");
+
+        // Counted in characters, not bytes: 11 accented letters are 22 bytes.
+        let resp = actix_test::call_service(&app, change("ééééééééééé")).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+        let resp = actix_test::call_service(&app, change("twelve-chars")).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
 }

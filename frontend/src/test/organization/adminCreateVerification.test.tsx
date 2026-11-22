@@ -70,8 +70,8 @@ describe("organization Create account form", () => {
     fireEvent.change(screen.getByPlaceholderText("e.g. john"), {
       target: { value: "mahesh" },
     });
-    fireEvent.change(screen.getByPlaceholderText("At least 6 characters"), {
-      target: { value: "password123" },
+    fireEvent.change(screen.getByPlaceholderText("At least 12 characters"), {
+      target: { value: "password-1234" },
     });
   };
 
@@ -122,7 +122,7 @@ describe("organization Create account form", () => {
     expect(createAdminUser).toHaveBeenCalledWith(
       "mahesh",
       "mahesh@fluxzeone.com",
-      "password123",
+      "password-1234",
       "personal",
       "",
       "member",

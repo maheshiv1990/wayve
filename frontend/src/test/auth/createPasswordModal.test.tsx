@@ -39,17 +39,17 @@ const fill = async (pw: string, confirm: string) => {
 describe("CreatePasswordModal", () => {
   it("creates the password and keeps the key unlockable with it", async () => {
     const onDone = renderModal();
-    await fill("secret123", "secret123");
+    await fill("secret-pass-123", "secret-pass-123");
 
     expect(buildLoginWrapForPassword).toHaveBeenCalledWith(
       5,
       "ada@x.test",
-      "secret123"
+      "secret-pass-123"
     );
     expect(changePassword).toHaveBeenCalledWith(
       "ada@x.test",
       null,
-      "secret123",
+      "secret-pass-123",
       WRAP
     );
     expect(onDone).toHaveBeenCalled();
@@ -57,7 +57,7 @@ describe("CreatePasswordModal", () => {
 
   it("refuses passwords that don't match", async () => {
     const onDone = renderModal();
-    await fill("secret123", "secret124");
+    await fill("secret-pass-123", "secret-pass-124");
 
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Passwords do not match"
@@ -70,7 +70,7 @@ describe("CreatePasswordModal", () => {
     renderModal();
     await fill("abc", "abc");
     expect((await screen.findByRole("alert")).textContent).toMatch(
-      /at least 6/
+      /at least 12/
     );
     expect(changePassword).not.toHaveBeenCalled();
   });
@@ -78,7 +78,7 @@ describe("CreatePasswordModal", () => {
   it("shows the server's error and stays open", async () => {
     changePassword.mockRejectedValue(new Error("Server said no"));
     const onDone = renderModal();
-    await fill("secret123", "secret123");
+    await fill("secret-pass-123", "secret-pass-123");
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Server said no"
     );

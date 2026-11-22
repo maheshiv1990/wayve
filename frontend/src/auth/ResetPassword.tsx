@@ -6,6 +6,7 @@ import "./login.css";
 import { usePublicTheme } from "../theme/usePublicTheme";
 import PublicHeader from "../components/PublicHeader";
 import { isDesktopApp } from "../utils/desktop";
+import { PASSWORD_LENGTH_MESSAGE, passwordTooShort } from "./passwordPolicy";
 
 export default function ResetPassword() {
   const { mode: publicTheme } = usePublicTheme();
@@ -29,8 +30,8 @@ export default function ResetPassword() {
       setError("Passwords do not match.");
       return;
     }
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters.");
+    if (passwordTooShort(password)) {
+      setError(`${PASSWORD_LENGTH_MESSAGE}.`);
       return;
     }
 

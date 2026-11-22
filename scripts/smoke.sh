@@ -156,7 +156,7 @@ assert_status 200 "POST /api/forgot-password returns 200 even for unknown email"
 # Reset password with a bogus token must be a clean 400, not 500
 assert_status 400 "POST /api/reset-password with bogus token returns 400" \
   -X POST -H "Content-Type: application/json" \
-  --data '{"token":"no-such-token","new_password":"longenough"}' \
+  --data '{"token":"no-such-token","new_password":"long-enough-pass"}' \
   "$API_HOST/api/reset-password"
 
 # Outlook OAuth Probes

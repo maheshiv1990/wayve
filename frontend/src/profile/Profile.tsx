@@ -12,6 +12,10 @@ import Avatar from "../components/Avatar";
 import { initialsOf } from "../utils/initials";
 import { getApiBase } from "../config/env";
 import { logger } from "../utils/logger";
+import {
+  PASSWORD_LENGTH_MESSAGE,
+  passwordTooShort,
+} from "../auth/passwordPolicy";
 import SettingsShell from "./SettingsShell";
 import "./profile.css";
 
@@ -148,8 +152,8 @@ export default function Profile() {
       setPwStatus("New passwords do not match");
       return;
     }
-    if (newPw.length < 6) {
-      setPwStatus("Password must be at least 6 characters");
+    if (passwordTooShort(newPw)) {
+      setPwStatus(PASSWORD_LENGTH_MESSAGE);
       return;
     }
     setPwSaving(true);

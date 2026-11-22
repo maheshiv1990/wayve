@@ -597,17 +597,8 @@ pub async fn reset_member_password(
         ));
     }
 
-    precheck_new_credential(
-        body.new_credential.as_ref(),
-        body.new_password.as_deref(),
-        8,
-    )?;
-    let cred = store_credential(
-        body.new_credential.as_ref(),
-        body.new_password.as_deref(),
-        8,
-    )
-    .await?;
+    precheck_new_credential(body.new_credential.as_ref(), body.new_password.as_deref())?;
+    let cred = store_credential(body.new_credential.as_ref(), body.new_password.as_deref()).await?;
 
     let mut tx = pool.get_ref().begin().await?;
     set_user_credential(&mut *tx, target_user_id, &cred).await?;

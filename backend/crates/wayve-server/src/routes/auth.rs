@@ -177,7 +177,7 @@ pub async fn register(
             .json(serde_json::json!({ "message": "Name is too long (max 100 characters)" })));
     }
 
-    let cred = store_credential(data.credential.as_ref(), data.password.as_deref(), 1).await?;
+    let cred = store_credential(data.credential.as_ref(), data.password.as_deref()).await?;
 
     let result = sqlx::query(
         "INSERT INTO users (email, password, auth_scheme, auth_salt, recovery_mode, email_verified, \
@@ -452,7 +452,7 @@ async fn upgrade_to_auth_key(pool: &PgPool, user_id: i32, upgrade: &DerivedCrede
         warn!(target: "auth", user_id, error = %e, "auth-key upgrade rejected: malformed");
         return;
     }
-    let stored = match store_credential(Some(upgrade), None, 0).await {
+    let stored = match store_credential(Some(upgrade), None).await {
         Ok(stored) => stored,
         Err(e) => {
             warn!(target: "auth", user_id, error = %e, "auth-key upgrade: hashing failed");
@@ -652,11 +652,7 @@ pub async fn forgot_password(
 pub async fn reset_password(pool: web::Data<PgPool>, data: web::Json<ResetInput>) -> AppResult {
     info!(target: "auth", "reset-password attempt");
 
-    precheck_new_credential(
-        data.new_credential.as_ref(),
-        data.new_password.as_deref(),
-        6,
-    )?;
+    precheck_new_credential(data.new_credential.as_ref(), data.new_password.as_deref())?;
 
     // A lookup failure is treated as an unknown token (400) rather than a 500,
     // so the caller learns nothing either way.
@@ -687,12 +683,7 @@ pub async fn reset_password(pool: web::Data<PgPool>, data: web::Json<ResetInput>
             .json(serde_json::json!({ "message": "Invalid or expired link" })));
     }
 
-    let cred = store_credential(
-        data.new_credential.as_ref(),
-        data.new_password.as_deref(),
-        6,
-    )
-    .await?;
+    let cred = store_credential(data.new_credential.as_ref(), data.new_password.as_deref()).await?;
 
     let mut tx = pool.begin().await?;
 
@@ -744,11 +735,7 @@ pub async fn recover_with_mnemonic(
 
     info!(target: "auth", "recover-with-mnemonic attempt");
 
-    precheck_new_credential(
-        data.new_credential.as_ref(),
-        data.new_password.as_deref(),
-        6,
-    )?;
+    precheck_new_credential(data.new_credential.as_ref(), data.new_password.as_deref())?;
 
     // A missing user and a missing envelope both yield the same generic 400, so
     // neither emails nor accounts-without-recovery can be probed for.
@@ -837,12 +824,7 @@ pub async fn recover_with_mnemonic(
 
     // The wrapped envelope is deliberately left untouched: the phrase keeps
     // wrapping the same private key, so existing E2E data stays unlockable.
-    let cred = store_credential(
-        data.new_credential.as_ref(),
-        data.new_password.as_deref(),
-        6,
-    )
-    .await?;
+    let cred = store_credential(data.new_credential.as_ref(), data.new_password.as_deref()).await?;
     set_user_credential(pool.get_ref(), user_id, &cred).await?;
 
     info!(target: "auth", user_id, recovery_mode = %recovery_mode, "recover-with-mnemonic: password reset via recovery phrase");
@@ -906,7 +888,7 @@ pub async fn register_business(
             .json(serde_json::json!({ "message": "Enter a valid email address" })));
     }
 
-    let cred = store_credential(data.credential.as_ref(), data.password.as_deref(), 1).await?;
+    let cred = store_credential(data.credential.as_ref(), data.password.as_deref()).await?;
 
     let mut tx = pool.begin().await?;
 
