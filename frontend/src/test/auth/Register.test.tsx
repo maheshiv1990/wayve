@@ -46,7 +46,9 @@ describe("Register page", () => {
 
     renderAt(["/register"]);
 
-    await userEvent.type(screen.getByPlaceholderText("Email"), "x@y.z");
+    await userEvent.type(screen.getByPlaceholderText("First name *"), "Ann");
+    await userEvent.type(screen.getByPlaceholderText("Last name *"), "Lee");
+    await userEvent.type(screen.getByPlaceholderText("Email *"), "x@y.z");
     await userEvent.type(screen.getByPlaceholderText("Password"), "secret123");
     await userEvent.type(
       screen.getByPlaceholderText("Confirm Password"),
@@ -61,7 +63,8 @@ describe("Register page", () => {
         "x@y.z",
         "secret123",
         "secret123",
-        "full"
+        "full",
+        { firstName: "Ann", lastName: "Lee" }
       );
     });
 
@@ -75,9 +78,43 @@ describe("Register page", () => {
     expect(localStorage.getItem("token")).toBeNull();
   });
 
+  it("shows the fields in order: first name, last name, email, password, confirm", () => {
+    renderAt(["/register"]);
+    const placeholders = Array.from(
+      document.querySelectorAll("form input")
+    ).map((el) => el.getAttribute("placeholder"));
+    expect(placeholders).toEqual([
+      "First name *",
+      "Last name *",
+      "Email *",
+      "Password",
+      "Confirm Password",
+    ]);
+  });
+
+  it("rejects a name of only spaces without calling API", async () => {
+    renderAt(["/register"]);
+    await userEvent.type(screen.getByPlaceholderText("First name *"), "   ");
+    await userEvent.type(screen.getByPlaceholderText("Last name *"), "Lee");
+    await userEvent.type(screen.getByPlaceholderText("Email *"), "a@b.c");
+    await userEvent.type(screen.getByPlaceholderText("Password"), "abc123");
+    await userEvent.type(
+      screen.getByPlaceholderText("Confirm Password"),
+      "abc123"
+    );
+    await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
+
+    expect(
+      await screen.findByText(/enter your first and last name/i)
+    ).toBeInTheDocument();
+    expect(apiRegister).not.toHaveBeenCalled();
+  });
+
   it("rejects mismatched passwords without calling API", async () => {
     renderAt(["/register"]);
-    await userEvent.type(screen.getByPlaceholderText("Email"), "a@b.c");
+    await userEvent.type(screen.getByPlaceholderText("First name *"), "Ann");
+    await userEvent.type(screen.getByPlaceholderText("Last name *"), "Lee");
+    await userEvent.type(screen.getByPlaceholderText("Email *"), "a@b.c");
     await userEvent.type(screen.getByPlaceholderText("Password"), "abc123");
     await userEvent.type(
       screen.getByPlaceholderText("Confirm Password"),

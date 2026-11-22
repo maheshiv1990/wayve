@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { canViewIntegrations } from "../auth/permissions";
 import Avatar from "./Avatar";
+import { initialsOf } from "../utils/initials";
 import { getApiBase } from "../config/env";
 import { ChevronUp, LogOut as LogOutIcon } from "lucide-react";
 import { SettingsIcon } from "../icons";
@@ -88,6 +89,9 @@ export default function ProfileMenu({
   // Only the part before "@": OAuth sign-ups store the full email as the
   // username too. The full address stays in the trigger's tooltip.
   const displayName = (user.username?.trim() || user.email).split("@")[0];
+  // With no photo, the avatar shows these: first + last name ("MG"), else
+  // from the username or address.
+  const myInitials = initialsOf(user, user.email);
 
   const go = (path: string) => {
     setMenuOpen(false);
@@ -115,6 +119,7 @@ export default function ProfileMenu({
               name={user.email}
               src={`${getApiBase()}/api/users/${user.id}/avatar`}
               size={22}
+              initials={myInitials}
             />
           </AvatarWithStatus>
           <span className="sidebar-label">{displayName}</span>
@@ -185,6 +190,7 @@ export default function ProfileMenu({
             name={user.email}
             src={`${getApiBase()}/api/users/${user.id}/avatar`}
             size={inSidebar ? 22 : 30}
+            initials={myInitials}
           />
         </AvatarWithStatus>
         {inSidebar && <span className="sidebar-label">{displayName}</span>}

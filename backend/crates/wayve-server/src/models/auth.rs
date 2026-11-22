@@ -4,6 +4,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize, Serialize)]
 pub struct RegisterInput {
     pub email: String,
+    /// Optional so older clients and scripts that send only an email keep
+    /// working; the web form requires both.
+    #[serde(default)]
+    pub first_name: Option<String>,
+    #[serde(default)]
+    pub last_name: Option<String>,
     /// Legacy raw password (scheme 1). The web app sends `credential` instead.
     #[serde(default)]
     pub password: Option<String>,

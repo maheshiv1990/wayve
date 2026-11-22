@@ -43,7 +43,8 @@ export async function register(
   email: string,
   password: string,
   _confirm: string,
-  recoveryMode: _RecoveryMode = "full"
+  recoveryMode: _RecoveryMode = "full",
+  names: { firstName?: string; lastName?: string } = {}
 ) {
   const reqId = newReqId();
   log.info(`[${reqId}] register attempt`, { email, recoveryMode });
@@ -60,6 +61,8 @@ export async function register(
       // by the form.
       body: JSON.stringify({
         email,
+        first_name: names.firstName?.trim() || undefined,
+        last_name: names.lastName?.trim() || undefined,
         credential: await newCredential(password),
         recovery_mode: recoveryMode,
       }),

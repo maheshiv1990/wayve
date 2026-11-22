@@ -106,6 +106,17 @@
   margin-bottom: 22px;
 }
 
+/* "* Required" under the Register subtitle: what the star in a field means. */
+.auth-required-note {
+  margin: -14px 0 14px;
+  font-size: var(--text-sm);
+  color: var(--color-text-generic-mid);
+}
+
+.auth-required-note span {
+  color: var(--color-danger, #dc2626);
+}
+
 /* INPUTS */
 .login-card input {
   margin-bottom: 14px;
@@ -126,6 +137,25 @@
     var(--color-brand-indigo-from) 45%,
     var(--color-border-generic)
   );
+}
+
+/* First and last name side by side (Register); stacked on narrow phones. */
+.auth-name-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.auth-name-row input {
+  min-width: 0;
+  width: 100%;
+}
+
+@media (max-width: 360px) {
+  .auth-name-row {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
 }
 
 .login-card input:focus {
@@ -249,17 +279,9 @@
   }
 }
 
-.login-card .google-btn {
-  background: var(--color-surface);
-  color: var(--color-text-generic-dark);
-  border: 1px solid var(--color-border-generic);
-  font-weight: 500;
-}
-
-.login-card .google-btn:hover {
-  background: var(--color-surface-generic-pale);
-}
-
+/* Gmail and Outlook share the same brand blue so the two sign-in choices
+   read as equals; the gap keeps them distinct buttons rather than one block. */
+.login-card .google-btn,
 .login-card .outlook-btn {
   background: var(--color-brand-blue-strong);
   color: var(--color-surface);
@@ -267,8 +289,13 @@
   font-weight: 500;
 }
 
+.login-card .google-btn:hover,
 .login-card .outlook-btn:hover {
   background: var(--color-brand-blue-strong-hover);
+}
+
+.login-card .google-btn + .outlook-btn {
+  margin-top: 12px;
 }
 
 .login-card .sso-btn {
@@ -487,17 +514,6 @@
   color: #2563eb;
 }
 
-/* Gmail button: white pill with a defined border on the white card. */
-.login-page .login-card .google-btn {
-  background: #ffffff;
-  color: #1f2937;
-  border-color: rgba(20, 40, 90, 0.3);
-}
-
-.login-page .login-card .google-btn:hover {
-  background: #f4f7fc;
-}
-
 .login-page .error {
   color: #dc2626;
 }
@@ -629,16 +645,6 @@
 .login-page[data-public-theme="dark"] .switch-auth a,
 .login-page[data-public-theme="dark"] .switch-auth span {
   color: #60a5fa;
-}
-
-.login-page[data-public-theme="dark"] .login-card .google-btn {
-  background: #141414;
-  color: #e5e7eb;
-  border-color: rgba(255, 255, 255, 0.18);
-}
-
-.login-page[data-public-theme="dark"] .login-card .google-btn:hover {
-  background: #1f1f1f;
 }
 
 .login-page[data-public-theme="dark"] .error {

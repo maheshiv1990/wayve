@@ -10,6 +10,8 @@ import "./login.css"; // ✅ reuse styles
 export default function Register() {
   const { mode: publicTheme } = usePublicTheme();
   const [params] = useSearchParams();
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -33,6 +35,12 @@ export default function Register() {
     e.preventDefault();
     setError("");
 
+    // `required` lets spaces through; a name of only spaces isn't one.
+    if (!firstName.trim() || !lastName.trim()) {
+      setError("Please enter your first and last name.");
+      return;
+    }
+
     if (password !== confirmPassword) {
       setError("Passwords do not match.");
       return;
@@ -43,8 +51,11 @@ export default function Register() {
       // The account is created unverified: the user must enter the emailed 6-digit
       // code before they can log in, and that first login is what sets up the E2E
       // keypair and recovery phrase. No auto-login.
-      await register(email, password, confirmPassword, "full");
-      navigate(`/verify-email?email=${encodeURIComponent(email)}`);
+      await register(email, password, confirmPassword, "full", {
+        firstName,
+        lastName,
+      });
+      void navigate(`/verify-email?email=${encodeURIComponent(email)}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Registration failed");
       setSubmitting(false);
@@ -61,10 +72,38 @@ export default function Register() {
         <form className="login-card" onSubmit={handleRegister}>
           <h2>Create account </h2>
           <p className="subtitle">Join Fluxze to get started</p>
+          <p className="auth-required-note">
+            <span aria-hidden="true">*</span> Required
+          </p>
+
+          <div className="auth-name-row">
+            <input
+              type="text"
+              placeholder="First name *"
+              aria-label="First name"
+              autoComplete="given-name"
+              value={firstName}
+              onChange={(e) => setFirstName(e.target.value)}
+              maxLength={100}
+              required
+            />
+            <input
+              type="text"
+              placeholder="Last name *"
+              aria-label="Last name"
+              autoComplete="family-name"
+              value={lastName}
+              onChange={(e) => setLastName(e.target.value)}
+              maxLength={100}
+              required
+            />
+          </div>
 
           <input
             type="email"
-            placeholder="Email"
+            placeholder="Email *"
+            aria-label="Email"
+            autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
@@ -73,6 +112,8 @@ export default function Register() {
           <input
             type="password"
             placeholder="Password"
+            aria-label="Password"
+            autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
@@ -81,6 +122,8 @@ export default function Register() {
           <input
             type="password"
             placeholder="Confirm Password"
+            aria-label="Confirm password"
+            autoComplete="new-password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             required

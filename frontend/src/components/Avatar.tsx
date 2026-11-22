@@ -1,23 +1,39 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { getAuthToken } from "../auth/token";
 import { PersonIcon } from "../icons";
+import { initialsOf } from "../utils/initials";
 
 // The avatar API requires an Authorization header, which a plain <img src> can't
 // send, so the image is fetched with the Bearer token and rendered as a blob URL.
-// A failed fetch falls back to a neutral silhouette, never a name-derived initial
-// or color.
+// With no picture (none uploaded, or the fetch failed) it shows the person's
+// initials in white on blue: `initials` when the caller knows the real name
+// ("MG"), else derived from `name` ("Mahesh Gunturi" → "MG", an address → its
+// first letter). With neither, a neutral gray silhouette.
 
 type AvatarProps = {
-  /** Retained for API compatibility; used only for accessibility. */
+  /** Display name or address; the initials come from it when `initials` is unset. */
   name?: string | null;
-  /** Falsy renders the silhouette only. */
+  /** Falsy renders the fallback only. */
   src?: string | null;
   size?: number;
   className?: string;
+  /** Initials to show when there is no picture, from the person's real name. */
+  initials?: string | null;
 };
 
-export default function Avatar({ src, size = 32, className }: AvatarProps) {
+// One blue for every initials avatar: white text on it is above 4.5:1.
+const INITIALS_BACKGROUND = "#2563eb";
+
+export default function Avatar({
+  name,
+  src,
+  size = 32,
+  className,
+  initials,
+}: AvatarProps) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const letters =
+    initials?.trim() || (name?.trim() ? initialsOf(null, name.trim()) : "");
 
   // The blob URL must be revoked on change and unmount or it leaks.
   useEffect(() => {
@@ -64,7 +80,7 @@ export default function Avatar({ src, size = 32, className }: AvatarProps) {
     // ink drawn for a light page. It sits on white so it stays visible in dark
     // mode and in any custom palette, and the ring gives the circle an edge where
     // the surface is white too. Opaque photos cover the backing completely.
-    background: objectUrl ? "#fff" : "#94a3b8",
+    background: objectUrl ? "#fff" : letters ? INITIALS_BACKGROUND : "#94a3b8",
     boxShadow: objectUrl ? "0 0 0 1px var(--color-border)" : undefined,
     userSelect: "none",
   };
@@ -79,6 +95,17 @@ export default function Avatar({ src, size = 32, className }: AvatarProps) {
           height={size}
           style={{ width: "100%", height: "100%", objectFit: "cover" }}
         />
+      ) : letters ? (
+        <span
+          style={{
+            fontSize: Math.max(9, Math.round(size * 0.42)),
+            fontWeight: 600,
+            lineHeight: 1,
+            letterSpacing: "0.02em",
+          }}
+        >
+          {letters}
+        </span>
       ) : (
         <PersonIcon size={Math.round(size * 0.6)} />
       )}

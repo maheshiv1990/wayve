@@ -115,6 +115,9 @@ pub(crate) async fn issue_verification_code_and_email(
     Ok(())
 }
 
+/// Longest first or last name accepted at signup, in characters.
+const REGISTER_NAME_MAX: usize = 100;
+
 #[post("/register")]
 #[instrument(target = "auth", skip(req, pool, data), fields(email = %data.email))]
 pub async fn register(
@@ -155,17 +158,39 @@ pub async fn register(
         );
     }
 
+    // Blank reads as not given (NULL), so the profile and initials fall back
+    // to the username or email as they do for accounts made before names.
+    let name = |value: &Option<String>| {
+        value
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    let first_name = name(&data.first_name);
+    let last_name = name(&data.last_name);
+    if [&first_name, &last_name].iter().any(|n| {
+        n.as_ref()
+            .is_some_and(|n| n.chars().count() > REGISTER_NAME_MAX)
+    }) {
+        return Ok(HttpResponse::BadRequest()
+            .json(serde_json::json!({ "message": "Name is too long (max 100 characters)" })));
+    }
+
     let cred = store_credential(data.credential.as_ref(), data.password.as_deref(), 1).await?;
 
     let result = sqlx::query(
-        "INSERT INTO users (email, password, auth_scheme, auth_salt, recovery_mode, email_verified) \
-         VALUES ($1, $2, $3, $4, $5, false) RETURNING id",
+        "INSERT INTO users (email, password, auth_scheme, auth_salt, recovery_mode, email_verified, \
+                            first_name, last_name) \
+         VALUES ($1, $2, $3, $4, $5, false, $6, $7) RETURNING id",
     )
     .bind(&email)
     .bind(&cred.hash)
     .bind(cred.scheme)
     .bind(&cred.salt)
     .bind(recovery_mode)
+    .bind(&first_name)
+    .bind(&last_name)
     .fetch_one(pool.get_ref())
     .await;
 

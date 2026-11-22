@@ -41,6 +41,7 @@ import { copyText } from "../utils/clipboard";
 import { useGlobalSearch } from "../search/SearchContext";
 import Modal from "../components/Modal";
 import Avatar from "../components/Avatar";
+import { initialsOf } from "../utils/initials";
 import { useInSplitPane } from "../components/SplitPaneContext";
 import { getApiBase } from "../config/env";
 import { JiraBadge } from "./JiraPanel";
@@ -415,6 +416,7 @@ function AssigneeMenu({
               >
                 <Avatar
                   name={u.username || u.email}
+                  initials={initialsOf(u, u.email)}
                   src={`${getApiBase()}/api/users/${u.user_id}/avatar`}
                   size={22}
                 />
@@ -2123,7 +2125,7 @@ export default function Tasks({
   const personInfo = (
     rawEmail: string | null | undefined,
     knownId: number | null
-  ): { name: string; userId: number | null } | null => {
+  ): { name: string; userId: number | null; initials: string } | null => {
     const email = (rawEmail ?? "").trim();
     if (!email) return null;
     const match = assignableUsers.find(
@@ -2132,14 +2134,16 @@ export default function Tasks({
     return {
       name: match?.username || email,
       userId: match?.user_id ?? knownId,
+      initials: initialsOf(match, email),
     };
   };
   const assigneeInfo = (task: Task) =>
     personInfo(task.assignee, task.assignee_id ?? null);
 
-  // Avatar + name for a person column, or a muted placeholder.
+  // Avatar + name for a person column, or a muted placeholder. Someone with
+  // no picture shows their initials ("MG").
   const personCell = (
-    who: { name: string; userId: number | null } | null,
+    who: { name: string; userId: number | null; initials?: string } | null,
     empty: string
   ) =>
     who ? (
@@ -2152,6 +2156,7 @@ export default function Tasks({
               : undefined
           }
           size={22}
+          initials={who.initials}
         />
         <span className="task-trow-assignee-name">{who.name}</span>
       </>
@@ -2187,6 +2192,7 @@ export default function Tasks({
                 : undefined
             }
             size={22}
+            initials={who.initials}
           />
         )}
         <select
@@ -3170,6 +3176,7 @@ export default function Tasks({
                     {assigneeUser ? (
                       <Avatar
                         name={assigneeUser.username || assigneeUser.email}
+                        initials={initialsOf(assigneeUser, assigneeUser.email)}
                         src={`${getApiBase()}/api/users/${assigneeUser.user_id}/avatar`}
                         size={16}
                       />
@@ -3272,6 +3279,7 @@ export default function Tasks({
                     {reviewerUser ? (
                       <Avatar
                         name={reviewerUser.username || reviewerUser.email}
+                        initials={initialsOf(reviewerUser, reviewerUser.email)}
                         src={`${getApiBase()}/api/users/${reviewerUser.user_id}/avatar`}
                         size={16}
                       />

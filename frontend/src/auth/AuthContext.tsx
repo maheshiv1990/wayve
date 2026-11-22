@@ -428,6 +428,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           email: data.email,
           id: data.id,
           username: data.username ?? null,
+          first_name: data.first_name ?? null,
+          last_name: data.last_name ?? null,
           account_type: normalizeAccountType(data.account_type),
           effective_role: data.effective_role ?? null,
           role_label: data.role_label ?? null,
@@ -461,6 +463,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           prev.organization_slug === nextUser.organization_slug &&
           prev.organization_name === nextUser.organization_name &&
           (prev.username ?? null) === (nextUser.username ?? null) &&
+          (prev.first_name ?? null) === (nextUser.first_name ?? null) &&
+          (prev.last_name ?? null) === (nextUser.last_name ?? null) &&
           prev.recovery_mode === nextUser.recovery_mode &&
           (prev.theme_json ?? null) === (nextUser.theme_json ?? null) &&
           // ReminderPopups reads this straight off `user`, so a lead-time
