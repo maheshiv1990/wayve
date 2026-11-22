@@ -402,7 +402,6 @@
 .conversation-item.active {
   background: var(--color-primary-soft);
   color: var(--color-accent-blue-deep);
-  box-shadow: inset 4px 0 0 var(--color-primary);
 }
 
 .conversation-icon {
