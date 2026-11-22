@@ -1,10 +1,62 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import fs from "node:fs";
 import path from "path";
+import {
+  APP_SHELL_FILE,
+  servesCrawlerPage,
+  toAppShell,
+} from "./vite-plugins/appShell";
+
+// Every address except the home page gets app.html: index.html with its
+// crawler text swapped for a text-free loading shell (see
+// vite-plugins/appShell.ts).
+// - build: writes dist/app.html next to the final dist/index.html, which
+//   nginx.prod.conf serves for every route but `/`.
+// - dev: Vite's SPA fallback rewrites a route like /scheduler to /index.html;
+//   this answers those with the shell instead, before Vite renders index.html.
+function appShell(): Plugin {
+  let outDir = "dist";
+  return {
+    name: "hadal-app-shell",
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    writeBundle() {
+      const indexPath = path.join(outDir, "index.html");
+      const html = fs.readFileSync(indexPath, "utf8");
+      fs.writeFileSync(path.join(outDir, APP_SHELL_FILE), toAppShell(html));
+    },
+    configureServer(server) {
+      // A post hook runs after Vite's SPA fallback (which has already pointed
+      // req.url at /index.html) and before the middleware that serves it.
+      return () => {
+        server.middlewares.use((req, res, next) => {
+          const original = req.originalUrl ?? req.url ?? "/";
+          if (req.url !== "/index.html" || servesCrawlerPage(original)) {
+            return next();
+          }
+          const source = fs.readFileSync(
+            path.join(server.config.root, "index.html"),
+            "utf8"
+          );
+          server
+            .transformIndexHtml(original, toAppShell(source))
+            .then((html) => {
+              res.statusCode = 200;
+              res.setHeader("Content-Type", "text/html");
+              res.end(html);
+            })
+            .catch(next);
+        });
+      };
+    },
+  };
+}
 
 // https://vite.dev/config/
 export default defineConfig(({ command }) => ({
-  plugins: [react()],
+  plugins: [react(), appShell()],
 
   resolve: {
     alias: {

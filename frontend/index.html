@@ -56,8 +56,15 @@
       Pre-render content: what non-JS crawlers (incl. Google's OAuth branding
       check, which needs the app name, a description and a privacy-policy link
       on the home page) see. React replaces it on mount.
+
+      Served on the home page (`/`) only. Every other address gets app.html,
+      which the build derives from this file with the block between the
+      crawler-content markers swapped for a text-free loading shell, so a reload
+      of /scheduler, /emails, … never flashes this text. See
+      vite-plugins/appShell.ts and nginx.prod.conf.
     -->
     <div id="root">
+      <!-- crawler-content:start -->
       <main style="max-width: 640px; margin: 15vh auto; padding: 0 16px; font-family: system-ui, sans-serif; color: #6b7280; text-align: center">
         <h1 style="font-size: 20px; color: inherit">Hadal</h1>
         <p>
@@ -69,6 +76,7 @@
           <a href="mailto:mahesh@hadalspace.com">Contact</a>
         </p>
       </main>
+      <!-- crawler-content:end -->
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
