@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 /// The inbox of every mailbox the user connected on the web, newest first.
@@ -8,6 +9,12 @@ struct EmailListView: View {
     @State private var searchText = ""
     @State private var composing = false
     @State private var creatingLabel = false
+    /// "Add mailbox" was tapped: which provider to sign in with.
+    @State private var choosingProvider = false
+    @State private var connectError: String?
+    /// iOS's sign-in sheet: it closes itself when the server returns to the
+    /// app's `fluxze://` callback, so the web app never opens inside it.
+    @Environment(\.webAuthenticationSession) private var webAuthentication
     /// The screen's width, so the search bar can fill the top bar.
     @State private var barWidth: CGFloat = 0
 
@@ -37,6 +44,21 @@ struct EmailListView: View {
                 .sheet(isPresented: $showingSettings) { SettingsView() }
                 .overlay(alignment: .bottomTrailing) { composeButton }
                 .sheet(isPresented: $creatingLabel) { NewLabelView(store: store) }
+                .confirmationDialog("Add a mailbox", isPresented: $choosingProvider) {
+                    ForEach(MailProvider.allCases) { provider in
+                        Button(provider.title) { connect(provider) }
+                    }
+                } message: {
+                    Text("Sign in to the mailbox you want to add. Its mail shows here alongside your other mailboxes.")
+                }
+                .alert(
+                    "Couldn't connect the mailbox",
+                    isPresented: Binding(get: { connectError != nil }, set: { if !$0 { connectError = nil } })
+                ) {
+                    Button("OK", role: .cancel) { connectError = nil }
+                } message: {
+                    Text(connectError ?? "")
+                }
                 .sheet(isPresented: $composing) {
                     ComposeView(store: store, original: nil, mode: .new, originalText: nil)
                 }
@@ -116,7 +138,27 @@ struct EmailListView: View {
 
     private var title: String {
         if !store.query.isEmpty { return "Search" }
+        if store.isInbox, let mailbox = store.account(for: store.accountID) { return mailbox.label }
         return store.isInbox ? "" : store.viewTitle
+    }
+
+    /// Opens the provider's sign-in in iOS's sign-in sheet. The server ends
+    /// it at the app's callback, which closes the sheet; then the mailboxes
+    /// reload so the new one shows, or the server's refusal is shown.
+    private func connect(_ provider: MailProvider) {
+        Task {
+            do {
+                let url = try await store.connectURL(for: provider)
+                let callback = try await webAuthentication.authenticate(
+                    using: url, callbackURLScheme: MailboxConnect.callbackScheme)
+                connectError = MailboxConnect.errorMessage(from: callback)
+            } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+                // Closed before finishing: nothing to report.
+            } catch {
+                connectError = error.localizedDescription
+            }
+            await store.load()
+        }
     }
 
     /// ☰: switch folder, like the web inbox's sidebar.
@@ -127,6 +169,26 @@ struct EmailListView: View {
                     Button { store.show(folder) } label: {
                         let current = store.label == nil && store.folder == folder
                         Label(folder.title, systemImage: current ? "checkmark" : folder.systemImage)
+                    }
+                }
+            }
+            // Which mailbox to list, as the web inbox's Accounts list.
+            Section("Mailboxes") {
+                if store.accounts.count > 1 {
+                    Button { store.show(mailbox: nil) } label: {
+                        Label(mailboxTitle("All mailboxes", unread: store.unreadTotal),
+                              systemImage: store.accountID == nil ? "checkmark" : "tray.2")
+                    }
+                    ForEach(store.accounts) { account in
+                        Button { store.show(mailbox: account.id) } label: {
+                            Label(mailboxTitle(account.label, unread: account.unreadCount ?? 0),
+                                  systemImage: store.accountID == account.id ? "checkmark" : "envelope")
+                        }
+                    }
+                }
+                if store.canAddMailboxes {
+                    Button { choosingProvider = true } label: {
+                        Label("Add mailbox", systemImage: "plus")
                     }
                 }
             }
@@ -146,6 +208,11 @@ struct EmailListView: View {
             Image(systemName: "line.3.horizontal")
         }
         .accessibilityLabel("Folders")
+    }
+
+    /// "work@gmail.com (3)": a mailbox and its unread inbox mail.
+    private func mailboxTitle(_ name: String, unread: Int) -> String {
+        unread > 0 ? "\(name) (\(unread))" : name
     }
 
     /// A label's name, with its mailbox when several are connected.
@@ -174,9 +241,12 @@ struct EmailListView: View {
             ContentUnavailableView {
                 Label("No mailbox connected", systemImage: "envelope")
             } description: {
-                Text("Connect Gmail, Outlook or another mailbox in Hadal on the web, and its mail shows up here.")
+                Text("Connect Gmail or Outlook, and its mail shows up here. You can add more than one.")
             } actions: {
-                Link("Open Hadal", destination: Config.webURL("/emails"))
+                ForEach(MailProvider.allCases) { provider in
+                    Button("Connect \(provider.title)") { connect(provider) }
+                        .buttonStyle(.borderedProminent)
+                }
             }
         } else if store.emails.isEmpty {
             ContentUnavailableView(

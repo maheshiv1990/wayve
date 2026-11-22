@@ -44,6 +44,8 @@ pub struct LoginQuery {
 }
 
 const OAUTH_FLOW_CONNECT: &str = "connect";
+/// A connect started by the iPhone app; it ends at the app's callback.
+const OAUTH_FLOW_CONNECT_APP: &str = "connect_app";
 const OAUTH_FLOW_SIGNUP: &str = "signup";
 
 fn google_redirect_uri(req: &HttpRequest, secrets: &Value) -> String {
@@ -198,7 +200,12 @@ pub async fn gmail_connect_url(req: HttpRequest, pool: web::Data<PgPool>) -> imp
         Err(response) => return response,
     };
     let redirect_uri = google_redirect_uri(&req, &secrets);
-    let state = match create_oauth_state(Some(user_id), OAUTH_FLOW_CONNECT, pool.get_ref()).await {
+    let flow = if crate::email::connect_return::started_in_app(&req) {
+        OAUTH_FLOW_CONNECT_APP
+    } else {
+        OAUTH_FLOW_CONNECT
+    };
+    let state = match create_oauth_state(Some(user_id), flow, pool.get_ref()).await {
         Ok(state) => state,
         Err(e) => {
             error!(target: "gmail", error = %e, "oauth state store failed");
@@ -306,6 +313,7 @@ pub async fn oauth_callback(
     };
 
     let is_signup = oauth_state.flow == OAUTH_FLOW_SIGNUP;
+    let to_app = oauth_state.flow == OAUTH_FLOW_CONNECT_APP;
     let mut user_id: i32 = match (is_signup, oauth_state.user_id) {
         (true, _) => 0,
         (false, Some(id)) => id,
@@ -479,9 +487,10 @@ pub async fn oauth_callback(
                 return HttpResponse::Found()
                     .insert_header((
                         actix_web::http::header::LOCATION,
-                        format!(
-                            "{}/emails?error=mailbox_must_match_login",
-                            frontend_for_errors
+                        crate::email::connect_return::connect_landing(
+                            &frontend_for_errors,
+                            to_app,
+                            Some("mailbox_must_match_login"),
                         ),
                     ))
                     .finish();
@@ -491,7 +500,11 @@ pub async fn oauth_callback(
                 return HttpResponse::Found()
                     .insert_header((
                         actix_web::http::header::LOCATION,
-                        format!("{}/emails?error=mailbox_check_failed", frontend_for_errors),
+                        crate::email::connect_return::connect_landing(
+                            &frontend_for_errors,
+                            to_app,
+                            Some("mailbox_check_failed"),
+                        ),
                     ))
                     .finish();
             }
@@ -521,7 +534,11 @@ pub async fn oauth_callback(
                 return HttpResponse::Found()
                     .insert_header((
                         actix_web::http::header::LOCATION,
-                        format!("{}/emails?error=email_in_use", frontend),
+                        crate::email::connect_return::connect_landing(
+                            &frontend,
+                            to_app,
+                            Some("email_in_use"),
+                        ),
                     ))
                     .finish();
             }
@@ -645,7 +662,7 @@ pub async fn oauth_callback(
             format!("{}/{landing_path}#signup=true", frontend)
         }
     } else {
-        format!("{}/emails#connected=true", frontend)
+        crate::email::connect_return::connect_landing(&frontend, to_app, None)
     };
 
     let mut response = HttpResponse::Found();
