@@ -3,6 +3,9 @@
 events {}
 
 http {
+    # Send `Server: nginx` without the version (same as prod).
+    server_tokens off;
+
     access_log off;
     error_log /var/log/nginx/error.log warn;
     resolver 127.0.0.11 valid=10s ipv6=off;

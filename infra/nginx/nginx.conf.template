@@ -5,6 +5,9 @@
 events {}
 
 http {
+    # Send `Server: nginx` without the version (same as prod).
+    server_tokens off;
+
     access_log off;
     error_log /var/log/nginx/error.log warn;
 
