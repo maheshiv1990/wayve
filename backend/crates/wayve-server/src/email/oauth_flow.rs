@@ -115,6 +115,19 @@ fn google_oauth_url(
     url.to_string()
 }
 
+/// First and last name from Google's userinfo (`given_name` / `family_name`,
+/// sent because sign-in asks for the profile). Blank parts are `None`.
+fn google_names(user_info: &Value) -> (Option<String>, Option<String>) {
+    let part = |key: &str| {
+        user_info[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    (part("given_name"), part("family_name"))
+}
+
 fn sign_in_scope() -> &'static str {
     "openid https://www.googleapis.com/auth/userinfo.email \
      https://www.googleapis.com/auth/userinfo.profile"
@@ -380,6 +393,7 @@ pub async fn oauth_callback(
     // passed as `&new=true`, to generate a keypair only for a genuinely new user.
     let mut was_new_user = false;
     if is_signup {
+        let (first_name, last_name) = google_names(&user_info);
         let existing =
             sqlx::query("SELECT id, auth_provider, account_type FROM users WHERE email = $1")
                 .bind(email)
@@ -402,13 +416,31 @@ pub async fn oauth_callback(
                 }
                 user_id = row.get("id");
                 info!(target: "auth", user_id, email, provider = "google", "sign-in via Google OAuth (existing user)");
+                // Accounts made before sign-in asked for the profile have no
+                // name; fill only what is still empty, never overwrite an edit.
+                if let Err(e) = sqlx::query(
+                    "UPDATE users \
+                        SET first_name = COALESCE(NULLIF(first_name, ''), $1), \
+                            last_name = COALESCE(NULLIF(last_name, ''), $2) \
+                      WHERE id = $3",
+                )
+                .bind(&first_name)
+                .bind(&last_name)
+                .bind(user_id)
+                .execute(pool.get_ref())
+                .await
+                {
+                    warn!(target: "auth", user_id, error = %e, "filling name from Google profile failed");
+                }
             }
             Ok(None) => {
                 let insert = sqlx::query(
-                    "INSERT INTO users (email, password, auth_provider) \
-                     VALUES ($1, NULL, 'google') RETURNING id",
+                    "INSERT INTO users (email, password, auth_provider, first_name, last_name) \
+                     VALUES ($1, NULL, 'google', $2, $3) RETURNING id",
                 )
                 .bind(email)
+                .bind(&first_name)
+                .bind(&last_name)
                 .fetch_one(pool.get_ref())
                 .await;
 
@@ -660,6 +692,22 @@ mod tests {
             .query_pairs()
             .into_owned()
             .collect()
+    }
+
+    #[test]
+    fn reads_the_name_google_sends() {
+        let info = serde_json::json!({
+            "email": "ada@example.com",
+            "given_name": " Ada ",
+            "family_name": "Lovelace"
+        });
+        assert_eq!(
+            google_names(&info),
+            (Some("Ada".into()), Some("Lovelace".into()))
+        );
+        let no_last = serde_json::json!({ "given_name": "Cher", "family_name": "" });
+        assert_eq!(google_names(&no_last), (Some("Cher".into()), None));
+        assert_eq!(google_names(&serde_json::json!({})), (None, None));
     }
 
     #[test]
