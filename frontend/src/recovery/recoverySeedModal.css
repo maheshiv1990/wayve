@@ -181,25 +181,6 @@
   font-size: 0.95rem;
 }
 
-.recovery-confirm-input {
-  width: 100%;
-  padding: 12px;
-  border-radius: 8px;
-  border: 1px solid var(--color-input-border);
-  background: var(--color-surface);
-  color: var(--color-text-primary);
-  font-size: 0.95rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  line-height: 1.5;
-  resize: vertical;
-  box-sizing: border-box;
-}
-
-.recovery-confirm-input:focus {
-  outline: 2px solid var(--color-primary-panel-border);
-  border-color: var(--color-primary-action);
-}
-
 @media (max-width: 640px) {
   .recovery-grid {
     grid-template-columns: repeat(2, 1fr);
@@ -207,4 +188,33 @@
   .recovery-verify-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* "Create a password" step after a Google signup (CreatePasswordModal). */
+.create-password-modal {
+  width: min(460px, 100%);
+}
+
+.recovery-modal header strong.create-password-email {
+  color: var(--color-text-primary);
+}
+
+.create-password-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.create-password-field input {
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 400;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
 }
