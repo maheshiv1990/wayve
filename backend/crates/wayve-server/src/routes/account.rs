@@ -2,6 +2,7 @@ use crate::email::account::{
     invalidate_email_account_cache, invalidate_user_account_list_cache,
     load_account_summaries_for_user,
 };
+use crate::email::revoke::{GRANT_COLUMNS, revoke_after_mailbox_delete};
 use crate::prelude::*;
 use actix_web::{delete, put};
 use serde::Deserialize;
@@ -74,19 +75,24 @@ pub async fn delete_account(
 
     let id = path.into_inner();
 
-    let result = sqlx::query("DELETE FROM email_accounts WHERE id = $1 AND user_id = $2")
-        .bind(id)
-        .bind(user_id)
-        .execute(pool.get_ref())
-        .await?;
+    let deleted = sqlx::query(&format!(
+        "DELETE FROM email_accounts WHERE id = $1 AND user_id = $2 RETURNING {GRANT_COLUMNS}"
+    ))
+    .bind(id)
+    .bind(user_id)
+    .fetch_optional(pool.get_ref())
+    .await?;
 
-    if result.rows_affected() == 0 {
+    let Some(deleted) = deleted else {
         return Ok(HttpResponse::NotFound().finish());
-    }
+    };
 
     invalidate_email_account_cache(id).await;
     invalidate_user_account_list_cache(user_id).await;
     info!("Email account deleted: id={} user_id={}", id, user_id);
+    // Best effort, after the row is gone: cancel the grant at Google unless
+    // another Hadal account still has this address connected.
+    revoke_after_mailbox_delete(pool.get_ref(), &deleted).await;
     crate::audit::record_action(
         pool.get_ref(),
         &req,
