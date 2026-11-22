@@ -279,21 +279,9 @@
   }
 }
 
-/* Gmail: filled in Google's red, as Outlook is in its blue, so the two
-   sign-up choices read as equals. #d93025 (not the brighter #ea4335) keeps
-   white text above 4.5:1 contrast. */
-.login-card .google-btn {
-  background: #d93025;
-  color: #ffffff;
-  border: 1px solid #d93025;
-  font-weight: 500;
-}
-
-.login-card .google-btn:hover {
-  background: #b3261e;
-  border-color: #b3261e;
-}
-
+/* Gmail and Outlook share the same brand blue so the two sign-in choices
+   read as equals; the gap keeps them distinct buttons rather than one block. */
+.login-card .google-btn,
 .login-card .outlook-btn {
   background: var(--color-brand-blue-strong);
   color: var(--color-surface);
@@ -301,8 +289,13 @@
   font-weight: 500;
 }
 
+.login-card .google-btn:hover,
 .login-card .outlook-btn:hover {
   background: var(--color-brand-blue-strong-hover);
+}
+
+.login-card .google-btn + .outlook-btn {
+  margin-top: 12px;
 }
 
 .login-card .sso-btn {
