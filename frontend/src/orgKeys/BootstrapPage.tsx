@@ -1,6 +1,8 @@
-// First-time mnemonic display + confirm-words-back for the org master
-// key. Reached at /organization/recovery-key/bootstrap?org=<id> after
-// the owner finishes /api/organizations self-serve creation.
+// First-time display of the org master key's 24-word phrase. Reached at
+// /organization/recovery-key/bootstrap?org=<id> after the owner finishes
+// /api/organizations self-serve creation. The key is already saved on the
+// server before the words are shown, so there is no re-type step: the owner
+// copies or downloads the phrase and continues, as with the personal one.
 
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -14,8 +16,6 @@ type Phase =
   | { kind: "loading" }
   | { kind: "already_done" }
   | { kind: "display"; mnemonic: string[] }
-  | { kind: "confirm"; mnemonic: string[]; entered: string }
-  | { kind: "done" }
   | { kind: "error"; message: string };
 
 export default function BootstrapPage() {
@@ -183,149 +183,53 @@ export default function BootstrapPage() {
     );
   }
 
-  if (phase.kind === "done") {
-    return (
-      <div className="recovery-modal-backdrop" role="dialog" aria-modal="true">
-        <div className="recovery-modal">
-          <header>
-            <h2>Recovery key saved</h2>
-            <p>
-              Your organization master key is bootstrapped. Keep the 24-word
-              phrase you wrote down somewhere safe — Hadal cannot recover it for
-              you if you lose it.
-            </p>
-          </header>
-          <div className="recovery-actions">
-            <button
-              type="button"
-              className="recovery-primary-btn"
-              onClick={() => navigate("/organization/home", { replace: true })}
-            >
-              Continue to organization home
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (phase.kind === "display") {
-    return (
-      <div className="recovery-modal-backdrop" role="dialog" aria-modal="true">
-        <div className="recovery-modal">
-          <header>
-            <h2>🔑 Your organization recovery key</h2>
-            <p className="recovery-warning">
-              Write these 24 words on paper and store them somewhere physically
-              secure. Hadal cannot recover this for you. Without these words, if
-              you lose access to every browser you've used, you cannot decrypt
-              any departing-member data — ever.
-            </p>
-          </header>
-
-          <div className="recovery-grid">
-            {phase.mnemonic.map((word, i) => (
-              <div className="recovery-cell" key={i}>
-                <span className="recovery-index">{i + 1}.</span>
-                <span className="recovery-word">{word}</span>
-              </div>
-            ))}
-          </div>
-
-          <div className="recovery-actions">
-            <button
-              type="button"
-              className="recovery-copy-btn"
-              onClick={() => void copyPhrase(phase.mnemonic)}
-            >
-              {copyState === "copied"
-                ? "Copied ✓"
-                : copyState === "failed"
-                  ? "Couldn't copy"
-                  : "Copy phrase"}
-            </button>
-            <button
-              type="button"
-              className="recovery-copy-btn"
-              onClick={() => downloadMnemonic(phase.mnemonic)}
-            >
-              Download .txt
-            </button>
-            <button
-              type="button"
-              className="recovery-primary-btn"
-              onClick={() =>
-                setPhase({
-                  kind: "confirm",
-                  mnemonic: phase.mnemonic,
-                  entered: "",
-                })
-              }
-            >
-              I have written it down — confirm
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // phase.kind === "confirm"
-  const onConfirm = () => {
-    const words = phase.entered.trim().toLowerCase().split(/\s+/);
-    const expected = phase.mnemonic.map((w) => w.toLowerCase());
-    if (
-      words.length !== expected.length ||
-      words.some((w, i) => w !== expected[i])
-    ) {
-      setPhase({
-        kind: "error",
-        message:
-          "The words you entered don't match. Go back and try again — the original phrase is gone the moment you leave this page.",
-      });
-      return;
-    }
-    setPhase({ kind: "done" });
-  };
-
   return (
     <div className="recovery-modal-backdrop" role="dialog" aria-modal="true">
       <div className="recovery-modal">
         <header>
-          <h2>Confirm your recovery key</h2>
-          <p>
-            Re-type the 24 words separated by spaces to confirm you saved them.
+          <h2>🔑 Your organization recovery key</h2>
+          <p className="recovery-warning">
+            Write these 24 words on paper and store them somewhere physically
+            secure. Hadal cannot recover this for you. Without these words, if
+            you lose access to every browser you've used, you cannot decrypt any
+            departing-member data — ever.
           </p>
         </header>
-        <textarea
-          className="recovery-confirm-input"
-          rows={5}
-          value={phase.entered}
-          onChange={(e) =>
-            setPhase({
-              kind: "confirm",
-              mnemonic: phase.mnemonic,
-              entered: e.target.value,
-            })
-          }
-          autoFocus
-        />
+
+        <div className="recovery-grid">
+          {phase.mnemonic.map((word, i) => (
+            <div className="recovery-cell" key={i}>
+              <span className="recovery-index">{i + 1}.</span>
+              <span className="recovery-word">{word}</span>
+            </div>
+          ))}
+        </div>
+
         <div className="recovery-actions">
           <button
             type="button"
             className="recovery-copy-btn"
-            onClick={() =>
-              setPhase({ kind: "display", mnemonic: phase.mnemonic })
-            }
+            onClick={() => void copyPhrase(phase.mnemonic)}
           >
-            Back to view words
+            {copyState === "copied"
+              ? "Copied ✓"
+              : copyState === "failed"
+                ? "Couldn't copy"
+                : "Copy phrase"}
+          </button>
+          <button
+            type="button"
+            className="recovery-copy-btn"
+            onClick={() => downloadMnemonic(phase.mnemonic)}
+          >
+            Download .txt
           </button>
           <button
             type="button"
             className="recovery-primary-btn"
-            onClick={onConfirm}
+            onClick={() => navigate("/organization/home", { replace: true })}
           >
-            Confirm
+            I&apos;ve saved it — continue
           </button>
         </div>
       </div>

@@ -106,6 +106,7 @@
 
 .billing-card h2 {
   margin: 0 0 12px;
+  text-align: left;
   font-size: var(--text-3xl);
   color: var(--color-text-primary);
 }
@@ -135,15 +136,24 @@
   font-size: var(--text-sm);
 }
 
+/* Label/value pairs sit side by side in a compact block instead of being
+   pushed to opposite edges of a wide card. */
+.billing-sub {
+  max-width: 480px;
+  text-align: left;
+}
+
 .billing-sub-row {
   display: flex;
-  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
   padding: 7px 0;
   border-bottom: 1px solid rgb(255, 255, 255, 0.6);
   font-size: var(--text-md);
 }
 
 .billing-sub-row span {
+  flex: 0 0 120px;
   color: var(--color-text-muted);
 }
 

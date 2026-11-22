@@ -38,51 +38,18 @@ export const PLAN_CATALOG: PlanTier[] = [
     cta: "Get started",
   },
   {
-    code: "advance_user",
-    name: "Advanced Personal",
-    audience: "personal",
-    tier: "personal",
-    price: "7.00 USD",
-    interval: "month",
-    tagline: "Paid personal plan with higher limits.",
-    features: [
-      "10 GB encrypted storage",
-      "Unlimited daily emails",
-      "1,000 encrypt/decrypt ops per day",
-      "Priority email sync",
-    ],
-    cta: "Get started",
-  },
-  {
     code: "business_startups",
     name: "Organization",
     audience: "organization",
     tier: "startups",
     price: "Free",
     interval: null,
-    tagline: "Free plan for small teams to evaluate org features.",
-    features: [
-      "Up to 5 members",
-      "5 GB shared storage",
-      "Shared org workspace",
-      "Admin & billing controls",
-    ],
-    cta: "Get started",
-  },
-  {
-    code: "business_basic",
-    name: "Basic",
-    audience: "organization",
-    tier: "business",
-    price: "5.00 USD",
-    interval: "user / month",
-    tagline: "Affordable plan for small organizations up to 25 members.",
+    tagline: "Free plan for teams up to 25 members.",
     features: [
       "Up to 25 members",
-      "100 GB shared storage",
+      "25 GB shared storage",
       "Shared org workspace",
       "Admin & billing controls",
-      "Fully encrypted",
     ],
     cta: "Get started",
   },
@@ -120,10 +87,19 @@ export const PLAN_CATALOG: PlanTier[] = [
   },
 ];
 
+// Plans no longer offered (RETIRED_PLAN_CODES in catalog.rs). Kept only so an
+// existing subscription or an old invoice still shows a readable name.
+const RETIRED_PLAN_NAMES: Record<string, string> = {
+  advance_user: "Advanced Personal",
+  business_basic: "Basic",
+  most_advance_user: "Most Advance",
+};
+
 /** code → display name. */
-export const PLAN_NAMES: Record<string, string> = Object.fromEntries(
-  PLAN_CATALOG.map((p) => [p.code, p.name])
-);
+export const PLAN_NAMES: Record<string, string> = {
+  ...RETIRED_PLAN_NAMES,
+  ...Object.fromEntries(PLAN_CATALOG.map((p) => [p.code, p.name])),
+};
 
 /** Display order of plan codes. */
 export const PLAN_DISPLAY_ORDER: string[] = PLAN_CATALOG.map((p) => p.code);

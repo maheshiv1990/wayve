@@ -1048,6 +1048,10 @@ async fn seed_plan_catalog(pool: &PgPool) -> Result<(), sqlx::Error> {
         .execute(pool)
         .await?;
     }
+    sqlx::query("UPDATE plans SET is_active = FALSE WHERE code = ANY($1) AND is_active")
+        .bind(crate::billing::catalog::RETIRED_PLAN_CODES)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 

@@ -4,7 +4,6 @@ import { buildLoginWrapForPassword } from "../orgKeys/memberLogin";
 import {
   deleteAvatar,
   getProfile,
-  updateProfile,
   uploadAvatar,
   type ProfileData,
 } from "../api/profile";
@@ -38,10 +37,6 @@ export default function Profile() {
         }
       : null
   );
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState<string | null>(null);
 
   // The password card must not guess: until /api/profile answers, the seeded
   // profile can't say whether the account has a password, and guessing showed a
@@ -60,7 +55,7 @@ export default function Profile() {
   const [avatarBust, setAvatarBust] = useState(0);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
-  // Success confirmation ("photo updated/removed"), auto-cleared like `status`.
+  // Success confirmation ("photo updated/removed"), auto-cleared.
   const [avatarNotice, setAvatarNotice] = useState<string | null>(null);
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
 
@@ -107,8 +102,6 @@ export default function Profile() {
       try {
         const data = await getProfile();
         setProfile(data);
-        setFirstName(data.first_name ?? "");
-        setLastName(data.last_name ?? "");
         setProfileLoaded(true);
       } catch (err) {
         logger.error(err);
@@ -117,12 +110,6 @@ export default function Profile() {
     };
     void load();
   }, []);
-
-  useEffect(() => {
-    if (!status) return;
-    const t = setTimeout(() => setStatus(null), 2000);
-    return () => clearTimeout(t);
-  }, [status]);
 
   // The avatar confirmation lingers a touch longer than the save toast so it
   // isn't missed while the eye is on the photo, then clears itself.
@@ -198,22 +185,6 @@ export default function Profile() {
     }
   };
 
-  const save = async () => {
-    setSaving(true);
-    try {
-      const data = await updateProfile({
-        first_name: firstName,
-        last_name: lastName,
-      });
-      setProfile(data);
-      setStatus("Saved ✓");
-    } catch {
-      setStatus("Save failed");
-    } finally {
-      setSaving(false);
-    }
-  };
-
   if (!profile) {
     return (
       <div className="settings-page">
@@ -227,13 +198,10 @@ export default function Profile() {
     profile.role_label ?? user?.role_label ?? "Personal workspace owner";
   const roleKey = profile.effective_role ?? user?.effective_role ?? "owner";
 
-  // Save stays dead until a name field differs from the loaded profile — an
-  // untouched page has nothing to send. `setProfile(data)` after a successful
-  // save re-baselines this, disabling the button again. Compared untrimmed
-  // because `save` sends the raw values.
-  const dirty =
-    firstName !== (profile.first_name ?? "") ||
-    lastName !== (profile.last_name ?? "");
+  const fullName = [profile.first_name, profile.last_name]
+    .map((part) => part?.trim())
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <SettingsShell title="My Profile">
@@ -381,6 +349,10 @@ export default function Profile() {
         <h2 className="settings-card-title">Account</h2>
         <div className="settings-rows">
           <div className="settings-usage-row">
+            <span>Name</span>
+            <strong>{fullName || "—"}</strong>
+          </div>
+          <div className="settings-usage-row">
             <span>Email</span>
             <strong>{profile.email}</strong>
           </div>
@@ -398,43 +370,6 @@ export default function Profile() {
             <span>Role Key</span>
             <strong>{roleKey}</strong>
           </div>
-        </div>
-      </section>
-
-      <section className="settings-card">
-        <h2 className="settings-card-title">Name</h2>
-
-        <div className="profile-row">
-          <label htmlFor="profile-first">First name</label>
-          <input
-            id="profile-first"
-            value={firstName}
-            onChange={(e) => setFirstName(e.target.value)}
-            placeholder="First name"
-          />
-        </div>
-
-        <div className="profile-row">
-          <label htmlFor="profile-last">Last name</label>
-          <input
-            id="profile-last"
-            value={lastName}
-            onChange={(e) => setLastName(e.target.value)}
-            placeholder="Last name"
-          />
-        </div>
-
-        <div className="profile-actions">
-          <button
-            type="button"
-            className="profile-save"
-            onClick={() => void save()}
-            disabled={saving || !dirty}
-            title={dirty ? undefined : "No changes to save"}
-          >
-            {saving ? "Saving…" : "Save"}
-          </button>
-          {status && <span className="profile-status">{status}</span>}
         </div>
       </section>
 

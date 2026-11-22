@@ -17,6 +17,8 @@ import {
 } from "../api/recovery";
 import RecoverySeedModal from "../recovery/RecoverySeedModal";
 import RecoverPromptModal from "../recovery/RecoverPromptModal";
+import CreatePasswordModal from "../recovery/CreatePasswordModal";
+import { getProfile } from "../api/profile";
 import { getMe, logout as logoutRequest, saveUserPublicKey } from "../api/Auth";
 import { apiFetch } from "../api/client";
 import { clearAuthToken, getAuthToken, setAuthToken } from "./token";
@@ -168,6 +170,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // the UI behind RecoverPromptModal until they enter the 24-word phrase that
   // was shown to them exactly once at registration.
   const [needsRecovery, setNeedsRecovery] = useState(false);
+  // A brand-new Google/SSO signup this page load: once they've saved their
+  // recovery phrase, offer to add a password (Google accounts only).
+  const [freshOAuthSignup, setFreshOAuthSignup] = useState(false);
+  const [offerPassword, setOfferPassword] = useState(false);
 
   // WebCrypto cannot extract a public CryptoKey from a private one, but
   // exporting the private key to JWK and re-importing the public half of it
@@ -382,6 +388,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await pendingWrapJob();
       setPendingMnemonic(null);
       setPendingWrapJob(null);
+      if (freshOAuthSignup) {
+        setFreshOAuthSignup(false);
+        // Only a Google account without a password can create one here; SSO
+        // accounts sign in through their provider only.
+        getProfile()
+          .then((p) => {
+            if (p.auth_provider === "google" && p.has_password === false) {
+              setOfferPassword(true);
+            }
+          })
+          .catch((err: unknown) =>
+            log.warn("password offer: profile lookup failed", err)
+          );
+      }
     } catch (err) {
       log.error("recovery key upload failed", err);
       setWrapError(
@@ -484,6 +504,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // isFreshRegistration is false. The exception is a Google/SSO landing
         // whose URL hash carried `signup=true`: those users skip Register.tsx
         // and would otherwise be asked for a phrase they were never given.
+        if (boot.isFreshSignup) setFreshOAuthSignup(true);
         setupEncryption(
           nextUser.id,
           nextUser.recovery_mode ?? "full",
@@ -769,6 +790,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           busy={wrapBusy}
           error={wrapError}
           onConfirmed={handleRecoveryConfirmed}
+        />
+      )}
+      {offerPassword && user && (
+        <CreatePasswordModal
+          userId={user.id}
+          email={user.email}
+          onDone={() => setOfferPassword(false)}
         />
       )}
       {needsRecovery && user && (

@@ -2334,8 +2334,9 @@ CREATE TABLE IF NOT EXISTS plans (
 
 -- Baseline catalog. stripe_price_id is filled in by a platform admin once the
 -- matching Stripe Price exists. ON CONFLICT keeps init.sql idempotent.
--- Two personal tiers (Personal / Advanced Personal), two organization
--- tiers (Organization / Advanced Organization), and one Enterprise tier.
+-- Offered: free Personal, free Organization (up to 25 members), Advanced
+-- Organization and Enterprise. Advanced Personal is retired: its row is kept
+-- (hidden, is_active = FALSE) because existing subscriptions point at it.
 -- `features.bullets` is an ordered list of display strings the UIs render
 -- verbatim. Note: the
 -- backend re-applies this exact catalog on every boot via an upsert in
@@ -2346,8 +2347,8 @@ VALUES
      '{"bullets":["1 GB encrypted storage","Up to 1,000 emails per day","End-to-end encrypted chat","1 seat"]}'::jsonb),
     ('advance_user', 'Advanced Personal', 'Paid personal plan with higher limits.', 'personal', 'personal', 700, 'month', 10737418240, 1,
      '{"bullets":["10 GB encrypted storage","Unlimited daily emails","1,000 encrypt/decrypt ops per day","Priority email sync"]}'::jsonb),
-    ('business_startups', 'Organization', 'Free plan for small teams to evaluate org features.', 'organization', 'startups', 0, 'month', 5368709120, 5,
-     '{"bullets":["Up to 5 members","5 GB shared storage","Shared org workspace","Admin & billing controls"]}'::jsonb),
+    ('business_startups', 'Organization', 'Free plan for teams up to 25 members.', 'organization', 'startups', 0, 'month', 26843545600, 25,
+     '{"bullets":["Up to 25 members","25 GB shared storage","Shared org workspace","Admin & billing controls"]}'::jsonb),
     ('organization', 'Advanced Organization', 'For growing organizations up to 100 members.', 'organization', 'business', 1200, 'month', -1, 100,
      '{"bullets":["Up to 100 members","Unlimited storage & email","SSO + role-based access","Audit logs & priority support"]}'::jsonb),
     ('enterprise', 'Enterprise', '100+ members with unlimited everything.', 'organization', 'enterprise', 4900, 'month', -1, 100000,
@@ -2363,6 +2364,9 @@ ON CONFLICT (code) DO UPDATE SET
     seat_limit = EXCLUDED.seat_limit,
     features = EXCLUDED.features,
     is_active = TRUE;
+-- Retired plans (see above and RETIRED_PLAN_CODES in billing/catalog.rs).
+UPDATE plans SET is_active = FALSE
+ WHERE code IN ('advance_user', 'business_basic', 'most_advance_user');
 
 -- Subscriptions: local projection of Stripe subscription state.
 CREATE TABLE IF NOT EXISTS subscriptions (

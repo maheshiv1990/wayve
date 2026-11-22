@@ -20,9 +20,9 @@ match the `plans` table columns `rate_limit_per_min` and `monthly_quota`.
 
 | Tier | Plan code | Price | Rate limit | Monthly requests |
 | --- | --- | --- | --- | --- |
-| Free | `basic_user` | $0 | 60 / min | 50,000 |
-| Advance | `advance_user` | $7 / month | 300 / min | 500,000 |
-| Organization | `organization` | $10 / seat / month | 600 / min | 5,000,000 |
+| Personal | `basic_user` | Free | 60 / min | 50,000 |
+| Organization (up to 25 members) | `business_startups` | Free | 600 / min | 1,000,000 |
+| Advanced Organization (up to 100 members) | `organization` | $12 / month | 1,200 / min | 10,000,000 |
 | Enterprise | `enterprise` | Custom | 6,000 / min | Unlimited |
 
 ### How the cap is computed

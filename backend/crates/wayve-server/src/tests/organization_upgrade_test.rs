@@ -134,7 +134,7 @@ mod tests {
         .await
         .unwrap_or_else(|e| panic!("load entitlement: {e}"));
         assert_eq!(plan_code.as_deref(), Some("business_startups"));
-        assert_eq!(seats, 5, "must match the plan card's 'Up to 5 members'");
+        assert_eq!(seats, 25, "must match the plan card's 'Up to 25 members'");
     }
 
     #[tokio::test]
