@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.emailsStore) private var emailsStore
 
     var body: some View {
         NavigationStack {
@@ -22,6 +23,10 @@ struct SettingsView: View {
                     NavigationLink { EncryptionSettingsView() } label: {
                         Label("Encrypted mail", systemImage: "lock")
                     }
+                }
+
+                if let emailsStore {
+                    ConnectedMailboxesSection(store: emailsStore)
                 }
 
                 Section("About") {
@@ -52,6 +57,86 @@ struct SettingsView: View {
                         .accessibilityLabel("Close")
                 }
             }
+        }
+    }
+}
+
+/// The mailboxes the user connected, each with a 🗑 to remove it from Hadal
+/// after a confirmation. Inboxes shared with the user have no 🗑.
+private struct ConnectedMailboxesSection: View {
+    @ObservedObject var store: EmailsStore
+    @State private var pending: MailAccount?
+    @State private var removing: Int?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Section {
+            if store.accounts.isEmpty {
+                Text("No mailbox connected")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(store.accounts) { account in
+                HStack(spacing: 12) {
+                    Image(systemName: "envelope")
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(account.label)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if account.label != account.email {
+                            Text(account.email)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if removing == account.id {
+                        ProgressView()
+                    } else if EmailsStore.canDisconnect(account) {
+                        Button { pending = account } label: {
+                            Image(systemName: "trash")
+                                .foregroundStyle(.red)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove \(account.email)")
+                    }
+                }
+            }
+        } header: {
+            Text("Connected mailboxes")
+        } footer: {
+            if let errorMessage {
+                Text(errorMessage).foregroundStyle(.red)
+            }
+        }
+        .task { if !store.hasLoaded { await store.load() } }
+        .confirmationDialog(
+            "Remove \(pending?.email ?? "this mailbox")?",
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Remove mailbox", role: .destructive) {
+                if let account = pending { remove(account) }
+            }
+            Button("Cancel", role: .cancel) { pending = nil }
+        } message: {
+            Text("Its mail is removed from Hadal. Nothing is deleted in Gmail or Outlook, and you can connect it again later.")
+        }
+    }
+
+    private func remove(_ account: MailAccount) {
+        pending = nil
+        removing = account.id
+        errorMessage = nil
+        Task {
+            do {
+                try await store.disconnect(account)
+            } catch {
+                errorMessage = "Couldn't remove \(account.email): \(error.localizedDescription)"
+            }
+            removing = nil
         }
     }
 }

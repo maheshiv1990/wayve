@@ -34,6 +34,18 @@ final class EmailTests: XCTestCase {
         XCTAssertNotNil(MailboxConnect.errorMessage(from: URL(string: "fluxze://mailbox-connected?error=new_code")!))
     }
 
+    func testOnlyYourOwnMailboxesCanBeRemoved() {
+        let own = MailAccount(id: 1, email: "me@x.test", displayName: nil, unreadCount: 0,
+                              isShared: false, sharedLabel: nil)
+        let unknown = MailAccount(id: 2, email: "old@x.test", displayName: nil, unreadCount: nil,
+                                  isShared: nil, sharedLabel: nil)
+        let shared = MailAccount(id: 3, email: "team@x.test", displayName: nil, unreadCount: 0,
+                                 isShared: true, sharedLabel: "Support")
+        XCTAssertTrue(EmailsStore.canDisconnect(own))
+        XCTAssertTrue(EmailsStore.canDisconnect(unknown))
+        XCTAssertFalse(EmailsStore.canDisconnect(shared))
+    }
+
     func testOnlyPersonalAccountsAddMailboxesAndAllMailboxesIsTheDefault() {
         let api = APIClient(baseURL: URL(string: "https://example.test")!)
         let personal = EmailsStore(api: api, userID: 1, canAddMailboxes: true)

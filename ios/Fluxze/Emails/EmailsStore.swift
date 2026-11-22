@@ -1,8 +1,22 @@
 import Foundation
 import Security
+import SwiftUI
 
 /// The inbox, read from the same `/api/emails` the web app uses, so the phone
 /// shows the mail of every mailbox the user connected in the browser.
+/// The inbox's store, for screens outside the inbox (Settings lists the
+/// mailboxes). Nil where no inbox exists yet.
+private struct EmailsStoreKey: EnvironmentKey {
+    static let defaultValue: EmailsStore? = nil
+}
+
+extension EnvironmentValues {
+    var emailsStore: EmailsStore? {
+        get { self[EmailsStoreKey.self] }
+        set { self[EmailsStoreKey.self] = newValue }
+    }
+}
+
 @MainActor
 final class EmailsStore: ObservableObject {
     /// The server's page size (`routes/email.rs::get_emails`).
@@ -195,6 +209,23 @@ final class EmailsStore: ObservableObject {
     func show(_ label: MailLabel) {
         self.label = label
         Task { await load() }
+    }
+
+    /// Removes one of the user's own mailboxes from Hadal
+    /// (`DELETE /api/accounts/{id}`), with the mail Hadal synced from it.
+    /// Nothing changes at Gmail or Outlook.
+    func disconnect(_ account: MailAccount) async throws {
+        try await api.delete("/api/accounts/\(account.id)")
+        accounts.removeAll { $0.id == account.id }
+        labels.removeAll { $0.accountId == account.id }
+        if accountID == account.id { accountID = nil }
+        await load()
+    }
+
+    /// The user's own mailboxes can be removed here; an inbox someone shared
+    /// with them can't (its owner manages it).
+    static func canDisconnect(_ account: MailAccount) -> Bool {
+        account.isShared != true
     }
 
     /// Lists one mailbox's mail, or every mailbox's with nil. A label belongs to

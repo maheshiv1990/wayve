@@ -125,6 +125,8 @@ struct MainTabView: View {
             .badge(overflow.reduce(0) { $0 + badge(for: $1) })
             .tag(DockTab.more)
         }
+        // Settings, opened from any tab, lists and removes mailboxes.
+        .environment(\.emailsStore, emails)
         .sheet(item: $sheet) { which in
             switch which {
             case .menu:
