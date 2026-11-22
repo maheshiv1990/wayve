@@ -154,21 +154,19 @@ pub async fn load_email_account_for_send(
 /// Case-insensitive lookup by address, for the Gmail push receiver, which knows
 /// only the email. Uncached: pushes are infrequent and need fresh token state.
 #[instrument(target = "db", skip(pool))]
-pub async fn load_email_account_by_email(
-    pool: &PgPool,
-    email: &str,
-) -> Result<Option<EmailAccount>> {
-    let row = sqlx::query(
+/// Every connected copy of the mailbox `email`: personal accounts may each
+/// connect the same address, so there can be more than one.
+pub async fn load_email_accounts_by_email(pool: &PgPool, email: &str) -> Result<Vec<EmailAccount>> {
+    let rows = sqlx::query(
         "SELECT id, user_id, email, provider, refresh_token_iv, refresh_token_encrypted, last_sync, last_message_at
          FROM email_accounts
          WHERE lower(email) = lower($1) AND token_expiry IS NOT NULL
-         ORDER BY id
-         LIMIT 1",
+         ORDER BY id",
     )
     .bind(email)
-    .fetch_optional(pool)
+    .fetch_all(pool)
     .await?;
-    Ok(row.map(account_from_row))
+    Ok(rows.into_iter().map(account_from_row).collect())
 }
 
 #[instrument(target = "db", skip(pool))]
@@ -270,10 +268,15 @@ pub struct ConnectedEmailAccount<'a> {
 }
 
 /// Returns `Some(owner_user_id)` when `email` is already connected as a
-/// non-shared mailbox under a different user. OAuth callbacks must check this
-/// before insert: otherwise one user can connect another's mailbox and sync a
-/// duplicate copy of every message. Shared inboxes are excluded, since
-/// `shared_inbox_members` is the supported way to surface one mailbox to many.
+/// non-shared mailbox under a different user and the requester may not connect
+/// it too. Connect flows check this before insert. Shared inboxes are excluded,
+/// since `shared_inbox_members` is the supported way to surface one mailbox to
+/// many.
+///
+/// A personal account is never refused: completing the provider's sign-in (or
+/// giving the IMAP password) proves they control the mailbox, so they may
+/// connect it even if another Hadal account has it too, each syncing its own
+/// copy. Organization and platform accounts keep the one-owner rule.
 pub async fn email_owned_by_other_user(
     pool: &PgPool,
     email: &str,
@@ -286,6 +289,9 @@ pub async fn email_owned_by_other_user(
         WHERE lower(email) = lower($1)
           AND COALESCE(is_shared, false) = false
           AND user_id <> $2
+          AND NOT EXISTS (
+                SELECT 1 FROM users u
+                 WHERE u.id = $2 AND u.account_type = 'personal')
         LIMIT 1
         "#,
     )
