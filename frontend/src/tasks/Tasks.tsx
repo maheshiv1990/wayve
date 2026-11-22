@@ -1996,8 +1996,10 @@ export default function Tasks({
       case "related":
         return config.storageKey === "tickets";
       case "assignee":
-      case "reporter":
         return showAssignee;
+      // Not on User Stories, by request; Tasks and Tickets keep it.
+      case "reporter":
+        return showAssignee && config.storageKey !== "userstories";
       case "reviewer":
         return showAssignee && !!config.features.reviewer;
       default:

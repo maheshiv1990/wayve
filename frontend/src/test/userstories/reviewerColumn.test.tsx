@@ -119,6 +119,12 @@ describe("the Reviewer column on user stories", () => {
     ]);
   });
 
+  it("has no Reporter column (Tasks and Tickets keep theirs)", async () => {
+    renderBoard();
+    await reviewer();
+    expect(header().textContent).not.toMatch(/Reporter/);
+  });
+
   it("saves the picked reviewer and keeps the assignee", async () => {
     renderBoard();
     const select = await reviewer();

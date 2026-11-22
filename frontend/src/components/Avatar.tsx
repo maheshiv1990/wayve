@@ -1,12 +1,12 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { getAuthToken } from "../auth/token";
 import { PersonIcon } from "../icons";
-import { initialsOf } from "../utils/initials";
+import { avatarColor, initialsOf } from "../utils/initials";
 
 // The avatar API requires an Authorization header, which a plain <img src> can't
 // send, so the image is fetched with the Bearer token and rendered as a blob URL.
 // With no picture (none uploaded, or the fetch failed) it shows the person's
-// initials in white on blue: `initials` when the caller knows the real name
+// initials in white on a color of their own: `initials` when the caller knows the real name
 // ("MG"), else derived from `name` ("Mahesh Gunturi" → "MG", an address → its
 // first letter). With neither, a neutral gray silhouette.
 
@@ -19,10 +19,13 @@ type AvatarProps = {
   className?: string;
   /** Initials to show when there is no picture, from the person's real name. */
   initials?: string | null;
+  /** Picks the initials' background color, usually the user id. Defaults to
+   * the id in `src` (`/api/users/<id>/avatar`), else the name. */
+  colorKey?: string | number | null;
 };
 
-// One blue for every initials avatar: white text on it is above 4.5:1.
-const INITIALS_BACKGROUND = "#2563eb";
+// The user id in an avatar URL, so callers that pass `src` need no colorKey.
+const AVATAR_URL_ID = /\/api\/users\/(\d+)\/avatar/;
 
 export default function Avatar({
   name,
@@ -30,10 +33,13 @@ export default function Avatar({
   size = 32,
   className,
   initials,
+  colorKey,
 }: AvatarProps) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const letters =
     initials?.trim() || (name?.trim() ? initialsOf(null, name.trim()) : "");
+  const colorSource =
+    colorKey ?? src?.match(AVATAR_URL_ID)?.[1] ?? name?.trim() ?? letters;
 
   // The blob URL must be revoked on change and unmount or it leaks.
   useEffect(() => {
@@ -80,7 +86,11 @@ export default function Avatar({
     // ink drawn for a light page. It sits on white so it stays visible in dark
     // mode and in any custom palette, and the ring gives the circle an edge where
     // the surface is white too. Opaque photos cover the backing completely.
-    background: objectUrl ? "#fff" : letters ? INITIALS_BACKGROUND : "#94a3b8",
+    background: objectUrl
+      ? "#fff"
+      : letters
+        ? avatarColor(colorSource)
+        : "#94a3b8",
     boxShadow: objectUrl ? "0 0 0 1px var(--color-border)" : undefined,
     userSelect: "none",
   };
