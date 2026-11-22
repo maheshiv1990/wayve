@@ -7,6 +7,11 @@ pub fn google_token_url() -> String {
         .unwrap_or_else(|_| "https://oauth2.googleapis.com/token".to_string())
 }
 
+pub fn google_revoke_url() -> String {
+    std::env::var("GOOGLE_REVOKE_URL")
+        .unwrap_or_else(|_| "https://oauth2.googleapis.com/revoke".to_string())
+}
+
 pub fn google_userinfo_url() -> String {
     std::env::var("GOOGLE_USERINFO_URL")
         .unwrap_or_else(|_| "https://www.googleapis.com/oauth2/v2/userinfo".to_string())

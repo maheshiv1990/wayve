@@ -26,6 +26,7 @@ pub(crate) mod provider_lookup;
 mod rehydrate;
 pub mod reply_headers;
 pub mod repo;
+pub mod revoke;
 pub mod secure;
 pub(crate) mod send;
 pub mod sender;
