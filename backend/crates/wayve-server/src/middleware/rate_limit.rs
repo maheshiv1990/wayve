@@ -50,6 +50,18 @@ fn auth_limit_rule(method: &str, path: &str) -> Option<LimitRule> {
             max_requests: 5,
             window_secs: 900,
         }),
+        // Both send an email per call through the shared SMTP account, and
+        // register-business also creates a user and an organization.
+        "/api/register-business" | "/api/resend-verification" => Some(LimitRule {
+            max_requests: 5,
+            window_secs: 600,
+        }),
+        // Each call runs a 600,000-iteration PBKDF2 (see recover_with_mnemonic);
+        // a real recovery is one or two tries.
+        "/api/auth/recover-with-mnemonic" => Some(LimitRule {
+            max_requests: 5,
+            window_secs: 900,
+        }),
         // Anonymous visit beacon: generous, but bounded to deter abuse.
         "/api/visits" => Some(LimitRule {
             max_requests: 120,
@@ -237,7 +249,12 @@ mod tests {
         assert!(auth_limit_rule("POST", "/api/login").is_some());
         assert!(auth_limit_rule("POST", "/api/register").is_some());
         assert!(auth_limit_rule("POST", "/api/forgot-password").is_some());
+        assert!(auth_limit_rule("POST", "/api/register-business").is_some());
+        assert!(auth_limit_rule("POST", "/api/resend-verification").is_some());
         assert!(auth_limit_rule("GET", "/api/login").is_none());
+        let recover = auth_limit_rule("POST", "/api/auth/recover-with-mnemonic")
+            .unwrap_or_else(|| panic!("recover-with-mnemonic must be limited"));
+        assert_eq!((recover.max_requests, recover.window_secs), (5, 900));
         assert!(auth_limit_rule("POST", "/api/files/upload").is_none());
     }
 
@@ -295,6 +312,31 @@ mod tests {
             "{register:?}"
         );
         assert_eq!(register[5], StatusCode::TOO_MANY_REQUESTS, "{register:?}");
+    }
+
+    /// The two email-sending signup routes allow 5 per 10 minutes, each in its
+    /// own bucket.
+    #[actix_web::test]
+    async fn email_sending_signup_routes_allow_five() {
+        let app = actix_test::init_service(
+            App::new()
+                .app_data(web::Data::new(None::<Cache>))
+                .wrap(RateLimitMiddleware)
+                .route("/api/register-business", web::post().to(HttpResponse::Ok))
+                .route("/api/resend-verification", web::post().to(HttpResponse::Ok)),
+        )
+        .await;
+        for uri in ["/api/register-business", "/api/resend-verification"] {
+            let got = statuses!(app, uri, 6);
+            assert!(
+                got[..5].iter().all(|s| *s == StatusCode::OK),
+                "{uri}: {got:?}"
+            );
+            assert_eq!(got[5], StatusCode::TOO_MANY_REQUESTS, "{uri}: {got:?}");
+        }
+        let rule = auth_limit_rule("POST", "/api/resend-verification")
+            .unwrap_or_else(|| panic!("no rule"));
+        assert_eq!(rule.window_secs, 600);
     }
 
     /// One client being over the limit doesn't touch another.

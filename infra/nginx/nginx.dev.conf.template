@@ -15,6 +15,25 @@ http {
     # The upload handler buffers the whole file in memory, so keep this bounded.
     client_max_body_size 50m;
 
+    # ---- Rate limits (per client IP) ----
+    # Same as nginx.prod.conf.template (see the notes there); keep them in sync.
+    # WATCH-ONLY: the `*_dry_run on` lines only log would-be blocks.
+    map "$request_method:$uri" $auth_limit_key {
+        default "";
+        ~^POST:/api/(login|auth/prelogin|register|register-business|forgot-password|reset-password|auth/recover-with-mnemonic|verify-email|resend-verification)$ $binary_remote_addr;
+    }
+    map $uri $api_limit_key {
+        default $binary_remote_addr;
+        ~^/api/integrations/github/webhook "";
+    }
+    limit_req_zone $auth_limit_key zone=auth:10m rate=2r/s;
+    limit_req_zone $api_limit_key zone=api:10m rate=30r/s;
+    limit_conn_zone $binary_remote_addr zone=ws_conn:10m;
+    limit_req_status 429;
+    limit_conn_status 429;
+    limit_req_log_level warn;
+    limit_conn_log_level warn;
+
     server {
         listen 80;
         server_name ${NGINX_HOST};
@@ -44,6 +63,9 @@ http {
         set $backend_upstream backend:8080;
 
         location /api/ {
+            limit_req zone=auth burst=20 nodelay;
+            limit_req zone=api burst=100 nodelay;
+            limit_req_dry_run on;
             proxy_pass http://$backend_upstream;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
@@ -141,6 +163,8 @@ http {
         }
 
         location /ws/ {
+            limit_conn ws_conn 100;
+            limit_conn_dry_run on;
             proxy_pass http://$backend_upstream;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;

@@ -705,7 +705,8 @@ pub async fn reset_password(pool: web::Data<PgPool>, data: web::Json<ResetInput>
 // PBKDF2-derived key: a passing auth tag can only mean the mnemonic is right.
 //
 // Hazard: each request runs a deliberately expensive 600,000-iteration PBKDF2, so it
-// must stay rate-limited (nginx, or a per-email throttle table) or it is a free DoS.
+// must stay rate-limited or it is a free DoS. It is: `auth_limit_rule` in
+// middleware/rate_limit.rs (per IP), and the derivation runs off the request workers.
 #[derive(Deserialize)]
 pub struct RecoverWithMnemonicInput {
     pub email: String,
@@ -720,6 +721,32 @@ pub struct RecoverWithMnemonicInput {
 
 const PBKDF2_ITERATIONS: u32 = 600_000;
 const PBKDF2_SALT: &[u8] = b"wayve-recovery-v1";
+
+/// How many recovery keys have been derived, so tests can see that every
+/// failure path paid for one.
+#[cfg(test)]
+pub(crate) static RECOVERY_DERIVATIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// The recovery wrapping key for `entropy`. Runs on the blocking pool: inline,
+/// each call would hold one of the few request workers for the whole derivation
+/// and stall every other request.
+async fn derive_recovery_key(entropy: Vec<u8>) -> std::result::Result<[u8; 32], AppError> {
+    #[cfg(test)]
+    RECOVERY_DERIVATIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    tokio::task::spawn_blocking(move || {
+        let mut key_bytes = [0u8; 32];
+        pbkdf2::pbkdf2_hmac::<sha2::Sha256>(
+            &entropy,
+            PBKDF2_SALT,
+            PBKDF2_ITERATIONS,
+            &mut key_bytes,
+        );
+        key_bytes
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("recovery pbkdf2 spawn_blocking failed: {e}")))
+}
 
 #[post("/auth/recover-with-mnemonic")]
 #[instrument(target = "auth", skip(pool, data), fields(email = %data.email))]
@@ -737,8 +764,22 @@ pub async fn recover_with_mnemonic(
 
     precheck_new_credential(data.new_credential.as_ref(), data.new_password.as_deref())?;
 
-    // A missing user and a missing envelope both yield the same generic 400, so
-    // neither emails nor accounts-without-recovery can be probed for.
+    // Decoded before the lookup so a malformed phrase gets the same answer
+    // whether or not the account exists. The salt, iteration count, and hash
+    // must stay in sync with frontend/src/crypto/recovery.ts, which derives the
+    // same wrapping key.
+    let entropy = match B64.decode(data.mnemonic_entropy.trim()) {
+        Ok(bytes) if !bytes.is_empty() => bytes,
+        _ => {
+            return Ok(HttpResponse::BadRequest()
+                .json(serde_json::json!({ "message": "Invalid recovery phrase" })));
+        }
+    };
+
+    // A missing user and a missing envelope both yield the same generic 400 as a
+    // wrong phrase, and both still derive a key first: answering them without
+    // the PBKDF2 would be measurably faster, and the timing alone would tell
+    // which emails have an account with a recovery phrase.
     let row = sqlx::query(
         "SELECT u.id, u.recovery_mode, w.v, w.iv, w.ct, w.pub_key \
          FROM users u \
@@ -753,6 +794,7 @@ pub async fn recover_with_mnemonic(
         Some(r) => r,
         None => {
             warn!(target: "auth", "recover-with-mnemonic: user not found");
+            derive_recovery_key(entropy).await?;
             return Ok(HttpResponse::BadRequest()
                 .json(serde_json::json!({ "message": "Invalid email or recovery phrase" })));
         }
@@ -771,6 +813,7 @@ pub async fn recover_with_mnemonic(
         (envelope_version, envelope_iv, envelope_ct, envelope_pub)
     else {
         warn!(target: "auth", user_id, "recover-with-mnemonic: no wrapped envelope on file");
+        derive_recovery_key(entropy).await?;
         return Ok(HttpResponse::BadRequest()
             .json(serde_json::json!({ "message": "Invalid email or recovery phrase" })));
     };
@@ -780,17 +823,7 @@ pub async fn recover_with_mnemonic(
             .json(serde_json::json!({ "message": "Unsupported envelope version" })));
     }
 
-    // The salt, iteration count, and hash must stay in sync with
-    // frontend/src/crypto/recovery.ts, which derives the same wrapping key.
-    let entropy = match B64.decode(data.mnemonic_entropy.trim()) {
-        Ok(bytes) if !bytes.is_empty() => bytes,
-        _ => {
-            return Ok(HttpResponse::BadRequest()
-                .json(serde_json::json!({ "message": "Invalid recovery phrase" })));
-        }
-    };
-    let mut key_bytes = [0u8; 32];
-    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(&entropy, PBKDF2_SALT, PBKDF2_ITERATIONS, &mut key_bytes);
+    let key_bytes = derive_recovery_key(entropy).await?;
 
     let iv = match B64.decode(&iv_b64) {
         Ok(v) if v.len() == 12 => v,

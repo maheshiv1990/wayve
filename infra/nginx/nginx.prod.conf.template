@@ -15,6 +15,34 @@ http {
     # The upload handler buffers the whole file in memory, so keep this bounded.
     client_max_body_size 50m;
 
+    # ---- Rate limits (per client IP) ----
+    # The outer layer in front of the backend's own exact per-route limits
+    # (backend/crates/wayve-server/src/middleware/rate_limit.rs): it drops
+    # floods at the edge so they never reach the app. Sized for the busiest
+    # single IP, an office of ~50 people behind one connection, not for the
+    # total user count. An empty key is not counted.
+    #
+    # WATCH-ONLY: the `*_dry_run on` lines below only log would-be blocks
+    # ("limiting requests, dry run" / "limiting connections, dry run" in
+    # `docker logs`). Delete them to start blocking.
+    map "$request_method:$uri" $auth_limit_key {
+        default "";
+        ~^POST:/api/(login|auth/prelogin|register|register-business|forgot-password|reset-password|auth/recover-with-mnemonic|verify-email|resend-verification)$ $binary_remote_addr;
+    }
+    # GitHub posts its webhook under /api from a few shared IPs; never limit it.
+    map $uri $api_limit_key {
+        default $binary_remote_addr;
+        ~^/api/integrations/github/webhook "";
+    }
+    limit_req_zone $auth_limit_key zone=auth:10m rate=2r/s;
+    limit_req_zone $api_limit_key zone=api:10m rate=30r/s;
+    limit_conn_zone $binary_remote_addr zone=ws_conn:10m;
+    # 429, not the default 503: a 503 would show the 50x outage page.
+    limit_req_status 429;
+    limit_conn_status 429;
+    limit_req_log_level warn;
+    limit_conn_log_level warn;
+
     # ---- Two apex hosts, one app ----
     # hadalspace.com and fluxze.com are both served by the HTTPS server below:
     # ${NGINX_HOST} is the canonical one, NGINX_HOST_ALIAS the other. API,
@@ -88,6 +116,9 @@ http {
         add_header Permissions-Policy "camera=(self), microphone=(self), geolocation=()" always;
 
         location /api/ {
+            limit_req zone=auth burst=20 nodelay;
+            limit_req zone=api burst=100 nodelay;
+            limit_req_dry_run on;
             proxy_pass http://backend:8080;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
@@ -196,6 +227,9 @@ http {
         }
 
         location /ws/ {
+            # Open chat/call sockets per IP: 1-3 per person, so ~50 people fit.
+            limit_conn ws_conn 100;
+            limit_conn_dry_run on;
             proxy_pass http://backend:8080/ws/;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
