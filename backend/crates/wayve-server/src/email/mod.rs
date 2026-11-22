@@ -5,6 +5,7 @@ pub(crate) mod body_handlers;
 pub mod body_worker;
 pub mod cc_backfill;
 pub mod complete;
+mod connect_return;
 pub mod contacts;
 pub mod gmail_push;
 pub mod handler;

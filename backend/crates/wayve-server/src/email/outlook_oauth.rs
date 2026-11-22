@@ -24,6 +24,8 @@ use wayve_security::oauth::{consume_state, create_oauth_state};
 /// other, so a state minted for one purpose can't be replayed for another.
 const OUTLOOK_FLOW_SIGNUP: &str = "outlook_signup";
 const OUTLOOK_FLOW_CONNECT: &str = "outlook_connect";
+/// A connect started by the iPhone app; it ends at the app's callback.
+const OUTLOOK_FLOW_CONNECT_APP: &str = "outlook_connect_app";
 
 #[derive(Deserialize)]
 pub struct OutlookLoginQuery {
@@ -145,10 +147,15 @@ pub async fn outlook_connect_url(req: HttpRequest, pool: web::Data<PgPool>) -> i
 
     // The frontend fetches this, so return the URL as JSON for it to navigate
     // to. A 302 here would be followed by fetch() instead of the browser.
+    let flow = if crate::email::connect_return::started_in_app(&req) {
+        OUTLOOK_FLOW_CONNECT_APP
+    } else {
+        OUTLOOK_FLOW_CONNECT
+    };
     match start_oauth_flow(
         pool.get_ref(),
         Some(user_id),
-        OUTLOOK_FLOW_CONNECT,
+        flow,
         &creds,
         OUTLOOK_MAIL_SCOPE,
     )
@@ -192,7 +199,8 @@ pub async fn outlook_callback(
         }
     };
 
-    let is_connect = oauth_state.flow == OUTLOOK_FLOW_CONNECT;
+    let to_app = oauth_state.flow == OUTLOOK_FLOW_CONNECT_APP;
+    let is_connect = to_app || oauth_state.flow == OUTLOOK_FLOW_CONNECT;
     if !is_connect && oauth_state.flow != OUTLOOK_FLOW_SIGNUP {
         warn!(target: "auth", "outlook_callback rejected: unexpected flow");
         return HttpResponse::Unauthorized().body("Invalid OAuth state");
@@ -224,6 +232,7 @@ pub async fn outlook_callback(
             provider: "microsoft",
             tokens: &tokens,
             frontend: &frontend,
+            to_app,
         },
     )
     .await
@@ -237,6 +246,8 @@ struct OAuthCompletion<'a> {
     provider: &'a str,
     tokens: &'a OutlookTokens,
     frontend: &'a str,
+    /// A connect started by the iPhone app: land at its callback.
+    to_app: bool,
 }
 
 /// Unified finisher for OAuth callbacks. A present `session_user_id` links the
@@ -274,7 +285,11 @@ async fn finalize_oauth_session(
                 return HttpResponse::Found()
                     .append_header((
                         "Location",
-                        format!("{}/emails?error=email_in_use", ctx.frontend),
+                        crate::email::connect_return::connect_landing(
+                            ctx.frontend,
+                            ctx.to_app,
+                            Some("email_in_use"),
+                        ),
                     ))
                     .finish();
             }
@@ -298,7 +313,11 @@ async fn finalize_oauth_session(
                 return HttpResponse::Found()
                     .append_header((
                         "Location",
-                        format!("{}/emails?error=mailbox_must_match_login", ctx.frontend),
+                        crate::email::connect_return::connect_landing(
+                            ctx.frontend,
+                            ctx.to_app,
+                            Some("mailbox_must_match_login"),
+                        ),
                     ))
                     .finish();
             }
@@ -307,7 +326,11 @@ async fn finalize_oauth_session(
                 return HttpResponse::Found()
                     .append_header((
                         "Location",
-                        format!("{}/emails?error=mailbox_check_failed", ctx.frontend),
+                        crate::email::connect_return::connect_landing(
+                            ctx.frontend,
+                            ctx.to_app,
+                            Some("mailbox_check_failed"),
+                        ),
                     ))
                     .finish();
             }
@@ -330,7 +353,7 @@ async fn finalize_oauth_session(
         HttpResponse::Found()
             .append_header((
                 "Location",
-                format!("{}/emails#connected=true", ctx.frontend),
+                crate::email::connect_return::connect_landing(ctx.frontend, ctx.to_app, None),
             ))
             .finish()
     } else {
