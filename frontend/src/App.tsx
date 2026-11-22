@@ -26,6 +26,11 @@ import { useAuth } from "./auth/useAuth";
 import { homePathForUser, normalizeAccountType } from "./auth/accountHome";
 import { canViewIntegrations } from "./auth/permissions";
 import { SPLIT_APPS } from "./components/LayoutConfig";
+import {
+  loadOrganizationAdminHome,
+  loadPlatformAdminHome,
+} from "./routes/routePreload";
+import PageLoading from "./components/PageLoading";
 
 // Every page below is lazy-loaded; Layout, Header and AuthContext are the eager
 // ones. Home and GitHubRepo also appear in SPLIT_APPS but keep dedicated lazy
@@ -54,18 +59,15 @@ const FeatureAccessPage = lazy(
   () => import("./featureAccess/FeatureAccessPage")
 );
 const Organization = lazy(() => import("./organization/Organization"));
-const OrganizationAdminHome = lazy(
-  () => import("./organization/OrganizationAdminHome")
-);
+// Shared with routePreload, which starts the download at boot on a reload.
+const OrganizationAdminHome = lazy(loadOrganizationAdminHome);
 const OrganizationMembers = lazy(
   () => import("./organization/OrganizationMembers")
 );
 const OrganizationDomains = lazy(
   () => import("./organization/OrganizationDomains")
 );
-const PlatformAdminHome = lazy(
-  () => import("./organization/PlatformAdminHome")
-);
+const PlatformAdminHome = lazy(loadPlatformAdminHome);
 const PlatformOrganizations = lazy(
   () => import("./organization/PlatformOrganizations")
 );
@@ -593,13 +595,7 @@ export default function App() {
   return (
     <RouteErrorBoundary>
       <DesktopUpdateBanner />
-      <Suspense
-        fallback={
-          <div style={{ padding: 40, textAlign: "center", color: "#6b7280" }}>
-            Loading…
-          </div>
-        }
-      >
+      <Suspense fallback={<PageLoading fullPage />}>
         <PaneRoutesContext.Provider value={renderRoutes}>
           {renderRoutes()}
         </PaneRoutesContext.Provider>

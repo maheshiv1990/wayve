@@ -26,6 +26,7 @@ import ReminderPopups from "./ReminderPopups";
 import ChatPopups from "./ChatPopups";
 import NotificationBell from "./NotificationBell";
 import { SPLIT_APPS, type AppKey } from "./LayoutConfig";
+import PageLoading from "./PageLoading";
 import { useEmailsUnreadCount } from "../emails/useEmailsUnreadCount";
 import { useNewMailAlerts } from "../emails/useNewMailAlerts";
 import { useChatUnreadCount } from "../chat/useChatUnreadCount";
@@ -1487,11 +1488,7 @@ function LayoutShell({ children }: { children?: ReactNode } = {}) {
         <SplitPaneContext.Provider value={inSplit}>
           <div className="page-card-frame">
             <div className="page-card">
-              <Suspense
-                fallback={<div className="split-loading">Loading…</div>}
-              >
-                {content}
-              </Suspense>
+              <Suspense fallback={<PageLoading />}>{content}</Suspense>
             </div>
           </div>
         </SplitPaneContext.Provider>

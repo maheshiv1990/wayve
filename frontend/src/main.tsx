@@ -14,12 +14,18 @@ import { loadRuntimeConfig, runtimeConfig } from "./config/runtimeConfig";
 import { applyPlatformFont, cachedFontKey } from "./theme/platformFonts";
 import { applyTextSize, getTextSize } from "./theme/textSize";
 import { applyRuntimeClass } from "./utils/desktop";
+import { preloadRoute } from "./routes/routePreload";
 
 installDevLog();
 installErrorReporter();
 // Tags <html> with is-desktop/is-web (+ data-platform) so stylesheets can fork
 // between the Electron shell and the browser in pure CSS.
 applyRuntimeClass();
+
+// Start downloading the current page's code now, so it arrives while the
+// runtime config and the /api/me session check below are in flight rather than
+// after them.
+preloadRoute(window.location.pathname);
 
 // Runtime config (API/WS base + platform font) must resolve before the first
 // render so the first request uses the right origin and the app paints without

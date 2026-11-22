@@ -20,21 +20,42 @@ export type AppKey =
   | "requests"
   | "test_access";
 
-const HomeView = lazy(() => import("../home/Home"));
-const EmailsView = lazy(() => import("../emails/Emails"));
-const ChatView = lazy(() => import("../chat/Chat"));
-const SchedulerView = lazy(() => import("../scheduler/Scheduler"));
-const DriveView = lazy(() => import("../drive/DriveBox"));
-const NotesView = lazy(() => import("../notes/Notes"));
-const TasksView = lazy(() => import("../tasks/Tasks"));
-const UserStoriesView = lazy(() => import("../userstories/UserStories"));
-const TicketsView = lazy(() => import("../tickets/Tickets"));
-const DocumentsView = lazy(() => import("../documents/DocumentsBox"));
-const AIChatView = lazy(() => import("../aichat/AIChat"));
-const GitHubRepoView = lazy(() => import("../github/GitHubRepo"));
-const AboutView = lazy(() => import("../about/About"));
-const RemindersView = lazy(() => import("../reminders/Reminders"));
-const RequestsView = lazy(() => import("../requests/RequestsPage"));
+// Each app's code-split loader. Shared with routes/routePreload.ts, which calls
+// the current page's loader at boot so its chunk downloads while the app waits
+// on /api/config and /api/me; lazy() below then reuses that same import.
+export const APP_LOADERS = {
+  home: () => import("../home/Home"),
+  emails: () => import("../emails/Emails"),
+  chat: () => import("../chat/Chat"),
+  scheduler: () => import("../scheduler/Scheduler"),
+  drive: () => import("../drive/DriveBox"),
+  notes: () => import("../notes/Notes"),
+  tasks: () => import("../tasks/Tasks"),
+  userstories: () => import("../userstories/UserStories"),
+  tickets: () => import("../tickets/Tickets"),
+  documents: () => import("../documents/DocumentsBox"),
+  aichat: () => import("../aichat/AIChat"),
+  github: () => import("../github/GitHubRepo"),
+  about: () => import("../about/About"),
+  reminders: () => import("../reminders/Reminders"),
+  requests: () => import("../requests/RequestsPage"),
+} satisfies Partial<Record<AppKey, () => Promise<unknown>>>;
+
+const HomeView = lazy(APP_LOADERS.home);
+const EmailsView = lazy(APP_LOADERS.emails);
+const ChatView = lazy(APP_LOADERS.chat);
+const SchedulerView = lazy(APP_LOADERS.scheduler);
+const DriveView = lazy(APP_LOADERS.drive);
+const NotesView = lazy(APP_LOADERS.notes);
+const TasksView = lazy(APP_LOADERS.tasks);
+const UserStoriesView = lazy(APP_LOADERS.userstories);
+const TicketsView = lazy(APP_LOADERS.tickets);
+const DocumentsView = lazy(APP_LOADERS.documents);
+const AIChatView = lazy(APP_LOADERS.aichat);
+const GitHubRepoView = lazy(APP_LOADERS.github);
+const AboutView = lazy(APP_LOADERS.about);
+const RemindersView = lazy(APP_LOADERS.reminders);
+const RequestsView = lazy(APP_LOADERS.requests);
 
 // Single source of truth for the split-pane apps and their top-level routes:
 // App.tsx auto-renders a route per entry, so a new sidebar app needs only one
