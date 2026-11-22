@@ -27,12 +27,17 @@ final class EmailsStore: ObservableObject {
     let api: APIClient
     /// The signed-in user, for their slot in multi-recipient envelopes.
     let userID: Int?
+    /// Personal accounts may connect any number of mailboxes. Organization and
+    /// platform accounts only their sign-in address, which the empty inbox
+    /// offers; the server enforces the same rule.
+    let canAddMailboxes: Bool
     /// Bumped per reload, so a slow older response can't overwrite a newer one.
     private var generation = 0
 
-    init(api: APIClient, userID: Int? = nil) {
+    init(api: APIClient, userID: Int? = nil, canAddMailboxes: Bool = true) {
         self.api = api
         self.userID = userID
+        self.canAddMailboxes = canAddMailboxes
     }
 
     /// All Mail leaves these out, so a search started in one of them stays
@@ -190,6 +195,26 @@ final class EmailsStore: ObservableObject {
     func show(_ label: MailLabel) {
         self.label = label
         Task { await load() }
+    }
+
+    /// Lists one mailbox's mail, or every mailbox's with nil. A label belongs to
+    /// one mailbox, so switching drops it.
+    func show(mailbox accountID: Int?) {
+        guard accountID != self.accountID else { return }
+        self.accountID = accountID
+        label = nil
+        Task { await load() }
+    }
+
+    /// The page where the user signs in to the provider to connect another
+    /// mailbox, from the same endpoints the web's "Add account" uses. The
+    /// server ties it to this account; when the sign-in finishes, `load()`
+    /// picks the new mailbox up.
+    func connectURL(for provider: MailProvider) async throws -> URL {
+        struct Response: Decodable { let url: String }
+        let response: Response = try await api.post(provider.connectPath, body: [String: String]())
+        guard let url = URL(string: response.url) else { throw URLError(.badURL) }
+        return url
     }
 
     /// Creates a label in one Gmail mailbox (`POST /api/emails/labels`) and

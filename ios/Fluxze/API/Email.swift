@@ -16,6 +16,49 @@ struct MailAccount: Codable, Identifiable, Hashable {
     }
 }
 
+/// A mail provider the phone can connect a mailbox from.
+enum MailProvider: String, CaseIterable, Identifiable {
+    case gmail, outlook
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .gmail: "Gmail"
+        case .outlook: "Outlook"
+        }
+    }
+
+    /// `POST` here returns `{ "url": … }`, the provider's sign-in page.
+    /// `client=ios` makes the server finish at `MailboxConnect.callbackScheme`
+    /// instead of the web app.
+    var connectPath: String { "/api/email-providers/\(rawValue)/connect?client=ios" }
+}
+
+/// The end of a mailbox connect started from the app: the server sends the
+/// sign-in sheet to `fluxze://mailbox-connected`, with `?error=<code>` when
+/// it refused (`email/connect_return.rs`).
+enum MailboxConnect {
+    static let callbackScheme = "fluxze"
+
+    /// What to tell the user, or nil when the mailbox was connected.
+    static func errorMessage(from callback: URL) -> String? {
+        let code = URLComponents(url: callback, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "error" }?.value
+        switch code {
+        case nil: return nil
+        case "email_in_use":
+            return "This mailbox is already connected to another Hadal account."
+        case "mailbox_must_match_login":
+            return "You can only connect the mailbox for the address you sign in to Hadal with."
+        case "mailbox_check_failed":
+            return "Couldn't check the mailbox against your account just now. Please try again."
+        default:
+            return "Couldn't connect the mailbox. Please try again."
+        }
+    }
+}
+
 /// One row of `GET /api/emails` (per email, not grouped into conversations).
 struct EmailSummary: Codable, Identifiable, Hashable {
     let id: Int

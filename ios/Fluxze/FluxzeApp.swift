@@ -91,7 +91,8 @@ struct MainTabView: View {
         let hasWorkspace = ["organization", "platform"].contains(me?.resolvedScope ?? "")
         self.hasWorkspace = hasWorkspace
         _chat = StateObject(wrappedValue: ChatStore(api: api, me: me))
-        _emails = StateObject(wrappedValue: EmailsStore(api: api, userID: me?.id))
+        _emails = StateObject(wrappedValue: EmailsStore(
+            api: api, userID: me?.id, canAddMailboxes: me?.resolvedScope == "personal"))
         _reviews = StateObject(wrappedValue: ReviewsStore(api: api))
         // The app opens on the dock's first area (Inbox, unless it was moved).
         let first = Dock.areas(

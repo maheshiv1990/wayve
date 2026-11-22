@@ -20,6 +20,28 @@ final class EmailTests: XCTestCase {
         XCTAssertEqual(row.listDate?.timeIntervalSince1970 ?? 0, 1_794_562_200.25, accuracy: 0.001)
     }
 
+    func testConnectPathsMatchTheWebAddAccount() {
+        XCTAssertEqual(MailProvider.gmail.connectPath, "/api/email-providers/gmail/connect?client=ios")
+        XCTAssertEqual(MailProvider.outlook.connectPath, "/api/email-providers/outlook/connect?client=ios")
+        XCTAssertEqual(MailProvider.allCases.map(\.title), ["Gmail", "Outlook"])
+    }
+
+    func testReadsTheConnectResultTheServerSendsBack() {
+        XCTAssertNil(MailboxConnect.errorMessage(from: URL(string: "fluxze://mailbox-connected")!))
+        XCTAssertEqual(
+            MailboxConnect.errorMessage(from: URL(string: "fluxze://mailbox-connected?error=email_in_use")!),
+            "This mailbox is already connected to another Hadal account.")
+        XCTAssertNotNil(MailboxConnect.errorMessage(from: URL(string: "fluxze://mailbox-connected?error=new_code")!))
+    }
+
+    func testOnlyPersonalAccountsAddMailboxesAndAllMailboxesIsTheDefault() {
+        let api = APIClient(baseURL: URL(string: "https://example.test")!)
+        let personal = EmailsStore(api: api, userID: 1, canAddMailboxes: true)
+        XCTAssertTrue(personal.canAddMailboxes)
+        XCTAssertNil(personal.accountID, "the inbox starts on every mailbox")
+        XCTAssertFalse(EmailsStore(api: api, userID: 2, canAddMailboxes: false).canAddMailboxes)
+    }
+
     func testListPathForInboxSearchAndPaging() throws {
         XCTAssertEqual(EmailsStore.listPath(folder: .inbox, accountID: nil, query: "", before: nil),
                        "/api/emails?folder=inbox")

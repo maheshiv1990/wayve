@@ -165,9 +165,10 @@ final class ChatStore: ObservableObject {
         var components = URLComponents()
         components.path = "/api/users"
         components.queryItems = [URLQueryItem(name: "email", value: email)]
+        // A failed request and a `null` body (no such user) both end in nil.
         guard let path = components.string,
-              let found: ChatUser? = try? await api.get(path),
-              let found, found.id == id else { return nil }
+              let found = try? await api.get(path) as ChatUser?,
+              found.id == id else { return nil }
         if let index = users.firstIndex(where: { $0.id == id }) {
             users[index] = found
         } else {
