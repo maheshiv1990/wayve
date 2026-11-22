@@ -18,7 +18,8 @@ const STATUS_META: Record<string, { label: string; cls: string }> = {
  * before the first snapshot lands.
  */
 export default function PresenceDot({ presence }: Props) {
-  if (!presence) return null;
+  // A hidden user shows no dot at all, not even "offline".
+  if (!presence || presence.status === "hidden") return null;
   const meta = STATUS_META[presence.status] ?? STATUS_META.active;
   // Offline overrides the status color entirely.
   const cls = presence.online ? meta.cls : "offline";

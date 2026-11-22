@@ -214,7 +214,7 @@ export const findChatUserByEmail = (email: string) =>
 // endpoint seeds the initial state and reconciles on a light poll.
 // The user's manually chosen presence status, tinting their dot in Messages.
 // Orthogonal to `online`: an offline user shows gray whatever their status.
-export type ChatStatus = "active" | "dnd" | "away";
+export type ChatStatus = "active" | "dnd" | "away" | "hidden";
 
 export type UserPresence = {
   user_id: number;

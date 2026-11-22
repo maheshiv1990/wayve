@@ -39,7 +39,7 @@ fn now_ts() -> i64 {
 }
 
 /// `online` is the live signal; `last_seen` is the durable offline fallback;
-/// `status` is the user's manually chosen active/dnd/away tint.
+/// `status` is the user's manually chosen active/dnd/away tint, or `hidden`.
 #[derive(Serialize)]
 pub struct PresenceView {
     pub user_id: i32,
@@ -48,12 +48,18 @@ pub struct PresenceView {
     pub status: String,
 }
 
+/// The status that hides a user's presence from everyone else: they see no
+/// dot, no online/offline and no "last seen", only `status: "hidden"`. The user
+/// themselves still sees their real state.
+pub const HIDDEN: &str = "hidden";
+
 /// Whitelist a client-supplied status; anything unknown falls back to active so
 /// a bad value can never land in the DB (also enforced by the CHECK constraint).
 fn normalize_status(raw: &str) -> &'static str {
     match raw {
         "dnd" => "dnd",
         "away" => "away",
+        HIDDEN => HIDDEN,
         _ => "active",
     }
 }
@@ -157,7 +163,7 @@ pub async fn get_presence(
     cache: web::Data<Option<Cache>>,
     query: web::Query<PresenceQuery>,
 ) -> AppResult {
-    get_user_id_from_request(&req).ok_or(AppError::Unauthorized)?;
+    let viewer = get_user_id_from_request(&req).ok_or(AppError::Unauthorized)?;
 
     let ids: Vec<i32> = query
         .ids
@@ -166,7 +172,7 @@ pub async fn get_presence(
         .take(MAX_SNAPSHOT_IDS)
         .collect();
 
-    let views = snapshot(cache.get_ref(), pool.get_ref(), &ids).await;
+    let views = snapshot(cache.get_ref(), pool.get_ref(), viewer, &ids).await;
     Ok(HttpResponse::Ok().json(serde_json::json!({ "presence": views })))
 }
 
@@ -178,7 +184,8 @@ pub struct PresenceQuery {
 
 #[derive(Deserialize)]
 pub struct SetStatusInput {
-    /// One of `active` | `dnd` | `away`; anything else is coerced to `active`.
+    /// One of `active` | `dnd` | `away` | `hidden`; anything else is coerced to
+    /// `active`.
     pub status: String,
 }
 
@@ -211,8 +218,14 @@ pub async fn set_status(
 }
 
 /// `online` comes from Redis freshness, or the local registry without Redis;
-/// `last_seen` comes from the DB.
-pub async fn snapshot(cache: &Option<Cache>, pool: &PgPool, ids: &[i32]) -> Vec<PresenceView> {
+/// `last_seen` comes from the DB. A user who chose `hidden` is reported to
+/// everyone but `viewer` as hidden, with nothing about when they were around.
+pub async fn snapshot(
+    cache: &Option<Cache>,
+    pool: &PgPool,
+    viewer: i32,
+    ids: &[i32],
+) -> Vec<PresenceView> {
     if ids.is_empty() {
         return Vec::new();
     }
@@ -245,6 +258,14 @@ pub async fn snapshot(cache: &Option<Cache>, pool: &PgPool, ids: &[i32]) -> Vec<
     let now = now_ts();
     let mut views = Vec::with_capacity(ids.len());
     for &id in ids {
+        let status = status_by_id
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| "active".to_string());
+        if status == HIDDEN && id != viewer {
+            views.push(hidden_view(id));
+            continue;
+        }
         let online = match cache {
             Some(c) => c
                 .zscore(PRESENCE_KEY, &id.to_string())
@@ -256,13 +277,43 @@ pub async fn snapshot(cache: &Option<Cache>, pool: &PgPool, ids: &[i32]) -> Vec<
             user_id: id,
             online,
             last_seen: last_seen.get(&id).cloned(),
-            status: status_by_id
-                .get(&id)
-                .cloned()
-                .unwrap_or_else(|| "active".to_string()),
+            status,
         });
     }
     views
+}
+
+/// What everyone else is told about a hidden user.
+fn hidden_view(user_id: i32) -> PresenceView {
+    PresenceView {
+        user_id,
+        online: false,
+        last_seen: None,
+        status: HIDDEN.to_string(),
+    }
+}
+
+/// The `presence` frame a user's contacts receive. A hidden user's carries
+/// neither their online state nor when they were last seen.
+fn contact_presence_frame(user_id: i32, online: bool, status: &str) -> String {
+    if status == HIDDEN {
+        return serde_json::json!({
+            "type": "presence",
+            "user_id": user_id,
+            "online": false,
+            "last_seen": null,
+            "status": HIDDEN,
+        })
+        .to_string();
+    }
+    serde_json::json!({
+        "type": "presence",
+        "user_id": user_id,
+        "online": online,
+        "last_seen": chrono::Utc::now().to_rfc3339(),
+        "status": status,
+    })
+    .to_string()
 }
 
 /// Best-effort: a failed write only leaves the "last seen …" label stale.
@@ -308,14 +359,7 @@ async fn broadcast_presence(pool: &PgPool, cache: &Option<Cache>, user_id: i32, 
     }
 
     let status = fetch_status(pool, user_id).await;
-    let payload = serde_json::json!({
-        "type": "presence",
-        "user_id": user_id,
-        "online": online,
-        "last_seen": chrono::Utc::now().to_rfc3339(),
-        "status": status,
-    })
-    .to_string();
+    let payload = contact_presence_frame(user_id, online, &status);
 
     futures::future::join_all(contacts.into_iter().map(|contact_id| {
         let payload = payload.clone();
@@ -365,6 +409,37 @@ mod self_status_frame_tests {
         assert_eq!(frame["user_id"], 7);
         assert_eq!(frame["online"], true);
         assert_eq!(frame["status"], "away");
+        assert!(frame["last_seen"].is_string());
+    }
+}
+
+#[cfg(test)]
+mod hidden_status_tests {
+    use super::*;
+
+    #[test]
+    fn hidden_is_a_status_you_can_pick() {
+        assert_eq!(normalize_status("hidden"), "hidden");
+        assert_eq!(normalize_status("nonsense"), "active");
+    }
+
+    #[test]
+    fn contacts_learn_nothing_about_a_hidden_user() {
+        let frame: serde_json::Value =
+            serde_json::from_str(&contact_presence_frame(7, true, HIDDEN))
+                .unwrap_or_else(|e| panic!("frame is JSON: {e}"));
+        assert_eq!(frame["status"], "hidden");
+        assert_eq!(frame["online"], false);
+        assert!(frame["last_seen"].is_null());
+    }
+
+    #[test]
+    fn contacts_still_see_a_visible_user() {
+        let frame: serde_json::Value =
+            serde_json::from_str(&contact_presence_frame(7, true, "dnd"))
+                .unwrap_or_else(|e| panic!("frame is JSON: {e}"));
+        assert_eq!(frame["online"], true);
+        assert_eq!(frame["status"], "dnd");
         assert!(frame["last_seen"].is_string());
     }
 }

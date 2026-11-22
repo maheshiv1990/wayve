@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { getPresence, setChatStatus, type ChatStatus } from "../api/chat";
 import { logger } from "../utils/logger";
 
-// The signed-in user's own chat status (Active, Do Not Disturb, Away), shared by
+// The signed-in user's own chat status (Active, Do Not Disturb, Away, Hide), shared by
 // every place that shows or sets it: the account menu on any page and the
 // picker above the Chat page's search. One store keeps them in step; the
 // server pushes a `presence` frame for your own id when it changes on another
@@ -16,6 +16,8 @@ export const STATUS_OPTIONS: {
   { value: "active", label: "Active", cls: "online" },
   { value: "dnd", label: "Do Not Disturb", cls: "dnd" },
   { value: "away", label: "Away", cls: "away" },
+  // Everyone else sees no status at all: no dot, online state or last seen.
+  { value: "hidden", label: "Hide", cls: "hidden" },
 ];
 
 export const statusLabel = (s: ChatStatus) =>

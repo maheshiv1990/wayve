@@ -454,6 +454,12 @@
   background: #cbd5e1;
 }
 
+/* Hidden: only ever drawn for yourself (the picker); others see no dot. */
+.presence-dot.hidden {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--color-text-slate-light);
+}
+
 /* ===== Presence-status picker (top of the Messages sidebar, above search) =====
    Renders inline as "Status: [dropdown]" — a leading label plus a compact
    trigger that only grows to its content, not the full sidebar width. */
