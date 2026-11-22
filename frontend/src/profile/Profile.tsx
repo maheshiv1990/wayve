@@ -244,6 +244,7 @@ export default function Profile() {
             <Avatar
               name={profile.email}
               initials={initialsOf(profile, profile.email)}
+              colorKey={profile.id}
               src={
                 profile.avatar_url
                   ? `${getApiBase()}${profile.avatar_url}?v=${avatarBust}`

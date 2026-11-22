@@ -24,3 +24,33 @@ export function initialsOf(
     parts.length > 1 ? parts[0].charAt(0) + parts[1].charAt(0) : base.charAt(0);
   return letters.toUpperCase();
 }
+
+// Backgrounds for initials avatars. Each is dark enough for white initials to
+// stay above 4.5:1 contrast, and they're spread around the color wheel so
+// neighbors in a list rarely match.
+export const AVATAR_COLORS = [
+  "#2563eb", // blue
+  "#4f46e5", // indigo
+  "#7c3aed", // violet
+  "#9333ea", // purple
+  "#c026d3", // fuchsia
+  "#db2777", // pink
+  "#e11d48", // rose
+  "#dc2626", // red
+  "#c2410c", // orange
+  "#b45309", // amber
+  "#15803d", // green
+  "#0f766e", // teal
+] as const;
+
+// The same person always gets the same color: `key` (their user id, or a name
+// when no id is known) is hashed onto the palette. Stable across pages and
+// reloads, so a color is something you learn to recognize.
+export function avatarColor(key: string | number): string {
+  const text = String(key);
+  let hash = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    hash = (hash * 31 + text.charCodeAt(i)) | 0;
+  }
+  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+}
