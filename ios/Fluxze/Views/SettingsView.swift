@@ -159,8 +159,23 @@ private struct LinkRow: View {
 }
 
 /// Who you're signed in as, and deleting the account.
+/// The parts of `GET /api/profile` the Account page shows.
+struct ProfileName: Decodable, Equatable {
+    let firstName: String?
+    let lastName: String?
+
+    /// A name part to show, or nil when it is missing or blank.
+    static func shown(_ part: String?) -> String? {
+        guard let part = part?.trimmingCharacters(in: .whitespacesAndNewlines), !part.isEmpty
+        else { return nil }
+        return part
+    }
+}
+
 struct AccountSettingsView: View {
     @EnvironmentObject private var appState: AppState
+    /// First and last name, from the profile (the sign-in data has no name).
+    @State private var profile: ProfileName?
     @State private var confirmDelete = false
     @State private var isDeleting = false
     @State private var errorMessage: String?
@@ -169,6 +184,8 @@ struct AccountSettingsView: View {
         Form {
             if let me = appState.me {
                 Section {
+                    LabeledContent("First name", value: ProfileName.shown(profile?.firstName) ?? "—")
+                    LabeledContent("Last name", value: ProfileName.shown(profile?.lastName) ?? "—")
                     LabeledContent("Email", value: me.email)
                     if let username = me.username, !username.isEmpty {
                         LabeledContent("Username", value: username)
@@ -191,6 +208,8 @@ struct AccountSettingsView: View {
         }
         .navigationTitle("Account")
         .navigationBarTitleDisplayMode(.inline)
+        // Best-effort: without it the rows show "—".
+        .task { profile = try? await appState.api.get("/api/profile") }
         .alert("Delete your account?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { Task { await deleteAccount() } }
             Button("Cancel", role: .cancel) {}
