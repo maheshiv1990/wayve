@@ -65,14 +65,34 @@ pub async fn start_watch(pool: &PgPool, account_id: i32, access_token: &str) -> 
     Ok(())
 }
 
-/// Push-triggered delta sync for one mailbox: refresh the token, run the
-/// existing forward sync (stores new mail), then nudge the owner's browser.
+/// Push-triggered delta sync for a mailbox: every Hadal account that connected
+/// it gets its copy synced and its browser nudged. One copy failing doesn't
+/// stop the others; the first error is returned after all have run.
 #[instrument(target = "worker", skip(pool, cache))]
 pub async fn sync_on_push(pool: &PgPool, cache: &Option<Cache>, email: &str) -> Result<()> {
-    let Some(acct) = account::load_email_account_by_email(pool, email).await? else {
+    let accounts = account::load_email_accounts_by_email(pool, email).await?;
+    if accounts.is_empty() {
         warn!(target: "worker", email, "gmail push for unknown mailbox; ignoring");
         return Ok(());
-    };
+    }
+    let mut first_err = None;
+    for acct in accounts {
+        let account_id = acct.id;
+        if let Err(e) = sync_one_on_push(pool, cache, acct).await {
+            warn!(target: "worker", account_id, error = ?e, "gmail push sync failed");
+            first_err.get_or_insert(e);
+        }
+    }
+    first_err.map_or(Ok(()), Err)
+}
+
+/// Refresh the token, run the forward sync (stores new mail), then nudge the
+/// owner's browser.
+async fn sync_one_on_push(
+    pool: &PgPool,
+    cache: &Option<Cache>,
+    acct: account::EmailAccount,
+) -> Result<()> {
     let Some(refresh_token) = acct.usable_refresh_token() else {
         warn!(target: "worker", account_id = acct.id, "gmail push: no refresh token");
         return Ok(());

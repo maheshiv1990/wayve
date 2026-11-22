@@ -63,6 +63,7 @@ mod integrations_status_test;
 mod jira_test;
 mod jira_webhook_test;
 mod mailbox_policy_test;
+mod mailbox_share_test;
 mod mcp_test;
 mod meeting_alert_minutes_test;
 mod meeting_link_test;
