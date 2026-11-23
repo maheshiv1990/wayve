@@ -80,6 +80,7 @@ mod platform_github_connect_test;
 mod platform_users_test;
 mod profile_password_test;
 mod public_channels_test;
+mod public_site_config_test;
 mod pull_comment_test;
 mod quotas_test;
 mod rbac_authorization_test;

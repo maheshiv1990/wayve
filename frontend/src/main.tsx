@@ -13,6 +13,7 @@ import { installErrorReporter } from "./utils/errorReporter";
 import { loadRuntimeConfig, runtimeConfig } from "./config/runtimeConfig";
 import { applyPlatformFont, cachedFontKey } from "./theme/platformFonts";
 import { applyTextSize, getTextSize } from "./theme/textSize";
+import { applyPublicSite } from "./theme/publicSite";
 import { applyRuntimeClass } from "./utils/desktop";
 import { bootPreloadPath, preloadRoute } from "./routes/routePreload";
 import { startBootMe } from "./auth/bootMe";
@@ -40,6 +41,7 @@ void loadRuntimeConfig().finally(() => {
   const cached = cachedFontKey();
   applyPlatformFont(cached !== null ? cached : runtimeConfig().fontKey);
   applyTextSize(getTextSize());
+  applyPublicSite(runtimeConfig().publicSite);
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <BrowserRouter>
       <CustomThemeProvider>

@@ -117,6 +117,9 @@ const Webhooks = lazy(() => import("./settings/Webhooks"));
 const ScimTokens = lazy(() => import("./settings/ScimTokens"));
 const PlanAdmin = lazy(() => import("./settings/PlanAdmin"));
 const AiSettings = lazy(() => import("./settings/AiSettings"));
+const PublicPagesSettings = lazy(
+  () => import("./settings/PublicPagesSettings")
+);
 const TaskStatuses = lazy(() => import("./settings/TaskStatuses"));
 const RepositorySettings = lazy(() => import("./settings/RepositorySettings"));
 const AdminTeams = lazy(() =>
@@ -448,6 +451,12 @@ export default function App() {
                 caller's scope. */}
           <Route path="/organization/access" element={<FeatureAccessPage />} />
           <Route path="/platform/access" element={<FeatureAccessPage />} />
+          {/* Platform-owner only: the signed-out pages' font and backgrounds.
+                The page self-guards; the backend enforces the same gate. */}
+          <Route
+            path="/platform/public-pages"
+            element={<PublicPagesSettings />}
+          />
           <Route path="/billing" element={<Billing />} />
           <Route
             path="/platform/organizations"

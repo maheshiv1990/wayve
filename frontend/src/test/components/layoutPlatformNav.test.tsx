@@ -89,6 +89,7 @@ describe("Platform pages in the settings menu", () => {
       "Support",
       "Secrets",
       "Feature Access",
+      "Public Pages",
       "Analytics",
     ]);
   });

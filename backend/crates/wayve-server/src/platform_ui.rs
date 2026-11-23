@@ -24,9 +24,28 @@ struct UiConfigPayload {
     font_key: Option<String>,
 }
 
+/// The public (signed-out) pages' look. Every field replaces the stored one;
+/// `None`/empty restores the built-in design for that field.
+#[derive(Deserialize)]
+pub struct PublicSitePayload {
+    font_key: Option<String>,
+    bg_light: Option<String>,
+    bg_dark: Option<String>,
+}
+
+/// The stored public-page look, as served to the editor and to `/api/config`.
+#[derive(Serialize, Default, Debug, PartialEq)]
+pub struct PublicSite {
+    pub font_key: Option<String>,
+    pub bg_light: Option<String>,
+    pub bg_dark: Option<String>,
+}
+
 pub fn routes(cfg: &mut web::ServiceConfig) {
     cfg.service(get_ui_config)
         .service(put_ui_config)
+        .service(get_public_site)
+        .service(put_public_site)
         .service(get_font)
         .service(put_my_font)
         .service(put_org_font);
@@ -40,6 +59,110 @@ fn normalize_font(input: &Option<String>) -> Result<Option<String>, AppError> {
         Some(key) if FONT_KEYS.contains(&key) => Ok(Some(key.to_string())),
         Some(_) => Err(AppError::bad_request("Unknown font")),
     }
+}
+
+/// Public-page font: unlike the app font, `system` is a real choice here (the
+/// public default is IBM Plex Sans), so only absent/empty/`default` clears it.
+fn normalize_public_font(input: &Option<String>) -> Result<Option<String>, AppError> {
+    match input.as_deref().map(str::trim) {
+        None | Some("") | Some("default") => Ok(None),
+        Some(key) if FONT_KEYS.contains(&key) => Ok(Some(key.to_string())),
+        Some(_) => Err(AppError::bad_request("Unknown font")),
+    }
+}
+
+/// Only `#rrggbb` is stored, lowercased, so the value can never smuggle CSS.
+pub(crate) fn normalize_hex_color(input: &Option<String>) -> Result<Option<String>, AppError> {
+    match input.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(c)
+            if c.len() == 7
+                && c.starts_with('#')
+                && c[1..].chars().all(|ch| ch.is_ascii_hexdigit()) =>
+        {
+            Ok(Some(c.to_ascii_lowercase()))
+        }
+        Some(_) => Err(AppError::bad_request("Colors must be #rrggbb")),
+    }
+}
+
+/// The stored public-page look; all `None` when nothing has been set.
+pub(crate) async fn load_public_site(pool: &PgPool) -> Result<PublicSite, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT public_font_key, public_bg_light, public_bg_dark
+           FROM platform_ui_config WHERE id = 1",
+    )
+    .fetch_optional(pool)
+    .await?;
+    let field = |name: &str| {
+        row.as_ref()
+            .and_then(|r| r.try_get::<Option<String>, _>(name).ok().flatten())
+    };
+    Ok(PublicSite {
+        font_key: field("public_font_key"),
+        bg_light: field("public_bg_light"),
+        bg_dark: field("public_bg_dark"),
+    })
+}
+
+/// The public pages' font and backgrounds. Platform owner only.
+#[get("/platform/public-site")]
+#[instrument(target = "http", skip(req, pool))]
+pub async fn get_public_site(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
+    let user_id = get_user_id_from_request(&req).ok_or(AppError::Unauthorized)?;
+    require_platform_owner(&req, pool.get_ref(), user_id).await?;
+    let site = load_public_site(pool.get_ref()).await?;
+    Ok(HttpResponse::Ok().json(site))
+}
+
+#[put("/platform/public-site")]
+#[instrument(target = "http", skip(req, pool, body))]
+pub async fn put_public_site(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    body: web::Json<PublicSitePayload>,
+) -> AppResult {
+    let user_id = get_user_id_from_request(&req).ok_or(AppError::Unauthorized)?;
+    require_platform_owner(&req, pool.get_ref(), user_id).await?;
+    let site = PublicSite {
+        font_key: normalize_public_font(&body.font_key)?,
+        bg_light: normalize_hex_color(&body.bg_light)?,
+        bg_dark: normalize_hex_color(&body.bg_dark)?,
+    };
+
+    sqlx::query(
+        "INSERT INTO platform_ui_config
+                (id, public_font_key, public_bg_light, public_bg_dark, updated_by, updated_at)
+         VALUES (1, $1, $2, $3, $4, NOW())
+         ON CONFLICT (id) DO UPDATE
+            SET public_font_key = EXCLUDED.public_font_key,
+                public_bg_light = EXCLUDED.public_bg_light,
+                public_bg_dark  = EXCLUDED.public_bg_dark,
+                updated_by = EXCLUDED.updated_by,
+                updated_at = NOW()",
+    )
+    .bind(&site.font_key)
+    .bind(&site.bg_light)
+    .bind(&site.bg_dark)
+    .bind(user_id)
+    .execute(pool.get_ref())
+    .await?;
+
+    crate::audit::record_action(
+        pool.get_ref(),
+        &req,
+        crate::audit::AuditEvent {
+            actor_user_id: user_id,
+            action: "platform_ui.public_site_update",
+            resource_type: "platform_ui_config",
+            resource_id: Some("public_site".to_string()),
+            metadata: Some(serde_json::json!(&site)),
+        },
+    )
+    .await;
+
+    info!(target: "worker", user_id, ?site, "public site look updated");
+    Ok(HttpResponse::Ok().json(site))
 }
 
 /// The font a user actually gets: their own > their org's > the platform default.

@@ -19,6 +19,11 @@ pub async fn public_config(pool: web::Data<PgPool>) -> impl Responder {
             .flatten()
             .and_then(|row| row.try_get::<Option<String>, _>("font_key").ok().flatten());
 
+    // The public pages' font and backgrounds; best-effort like the font above.
+    let public_site = crate::platform_ui::load_public_site(pool.get_ref())
+        .await
+        .unwrap_or_default();
+
     HttpResponse::Ok().json(serde_json::json!({
         "api_base": config::public_api_url(),
         "ws_base": config::public_ws_url(),
@@ -34,6 +39,7 @@ pub async fn public_config(pool: web::Data<PgPool>) -> impl Responder {
         },
         "ui": {
             "font_key": font_key,
+            "public": public_site,
         },
         "version": env!("CARGO_PKG_VERSION"),
     }))

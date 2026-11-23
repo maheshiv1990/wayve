@@ -1685,6 +1685,16 @@ CREATE TABLE IF NOT EXISTS platform_ui_config (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
+-- The public (signed-out) pages' look: landing, marketing, pricing, docs and the
+-- auth pages. Set by the platform owner on Settings › Public Pages and served
+-- via GET /api/config. `public_font_key` uses the font_key vocabulary;
+-- `public_bg_light` / `public_bg_dark` are `#rrggbb` page backgrounds for the
+-- public light / dark mode. NULL = the built-in design.
+ALTER TABLE platform_ui_config
+    ADD COLUMN IF NOT EXISTS public_font_key TEXT,
+    ADD COLUMN IF NOT EXISTS public_bg_light TEXT,
+    ADD COLUMN IF NOT EXISTS public_bg_dark  TEXT;
+
 -- Per-scope UI font overrides. A user's own font wins over their organization's,
 -- which wins over the platform default (resolved in `platform_ui`). Same short
 -- key vocabulary as platform_ui_config.font_key; NULL = inherit the next level.

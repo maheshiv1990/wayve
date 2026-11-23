@@ -2161,6 +2161,13 @@ function LayoutShell({ children }: { children?: ReactNode } = {}) {
           visible: isPlatformOwner,
         },
         {
+          // The signed-out pages' font and backgrounds.
+          path: "/platform/public-pages",
+          label: "Public Pages",
+          icon: <CanvasIcon size={16} />,
+          visible: isPlatformOwner,
+        },
+        {
           path: "/platform/analytics",
           label: "Analytics",
           icon: <AnalyticsIcon size={16} />,
