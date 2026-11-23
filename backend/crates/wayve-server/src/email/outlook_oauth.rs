@@ -250,154 +250,118 @@ struct OAuthCompletion<'a> {
     to_app: bool,
 }
 
-/// Unified finisher for OAuth callbacks. A present `session_user_id` links the
-/// mailbox to that user; otherwise this signs in or signs up the identified
-/// email.
+/// Unified finisher for OAuth callbacks. A present `session_user_id` is a
+/// mailbox connect: the tokens are parked for that user to confirm
+/// (`email::pending_grant`), never attached here, because `state` proves who
+/// started the connect, not who approved it. Otherwise this signs in or signs
+/// up the identified email, attaching its own mailbox.
 async fn finalize_oauth_session(
     pool: &PgPool,
     req: &HttpRequest,
     ctx: OAuthCompletion<'_>,
 ) -> HttpResponse {
-    let (user_id, account_type, was_new_user): (i32, String, bool) = match ctx.session_user_id {
-        // Already-logged-in user adding a mailbox — never a fresh registration.
-        Some(id) => (id, "personal".to_string(), false),
-        None => match resolve_user_for_oauth(pool, ctx.email, ctx.provider, ctx.frontend).await {
-            Ok(result) => result,
-            Err(response) => return response,
-        },
-    };
-
-    // Cross-user duplicate gate — see `email_owned_by_other_user` for why.
-    // Only applies when the caller already has a session (i.e. they're
-    // *adding* an account); for fresh sign-up flows the user_id was just
-    // created in `resolve_user_for_oauth` and uniqueness is implicit.
-    if ctx.session_user_id.is_some() {
-        match crate::email::account::email_owned_by_other_user(pool, ctx.email, user_id).await {
-            Ok(Some(other_user_id)) => {
-                warn!(
-                    target: "auth",
-                    email = ctx.email,
-                    attempted_user = user_id,
-                    existing_user = other_user_id,
-                    provider = ctx.provider,
-                    "rejecting OAuth connect — already connected to another Wayve user"
-                );
-                return HttpResponse::Found()
-                    .append_header((
-                        "Location",
-                        crate::email::connect_return::connect_landing(
-                            ctx.frontend,
-                            ctx.to_app,
-                            Some("email_in_use"),
-                        ),
-                    ))
-                    .finish();
-            }
-            Ok(None) => {}
-            Err(e) => {
-                error!(
-                    target: "auth",
-                    error = %e,
-                    "duplicate-account precheck failed; falling through to upsert"
-                );
-            }
-        }
-
-        // Mailbox-match policy: a managed account (organization or platform) may
-        // only attach the mailbox matching its Fluxze login address. Fails closed
-        // on a policy-check DB error.
-        match crate::email::account::account_may_attach_mailbox(pool, user_id, ctx.email).await {
-            Ok(true) => {}
-            Ok(false) => {
-                warn!(target: "auth", user_id, provider = ctx.provider, "managed account mailbox connect rejected: address does not match Fluxze login");
-                return HttpResponse::Found()
-                    .append_header((
-                        "Location",
-                        crate::email::connect_return::connect_landing(
-                            ctx.frontend,
-                            ctx.to_app,
-                            Some("mailbox_must_match_login"),
-                        ),
-                    ))
-                    .finish();
+    if let Some(user_id) = ctx.session_user_id {
+        let parked = crate::email::pending_grant::park(
+            pool,
+            crate::email::pending_grant::ParkedGrant {
+                user_id,
+                provider: MailProvider::Microsoft,
+                email: ctx.email,
+                access_token: &ctx.tokens.access_token,
+                refresh_token: ctx.tokens.refresh_token.as_deref(),
+                expires_in: ctx.tokens.expires_in,
+            },
+        )
+        .await;
+        let location = match parked {
+            Ok(grant_id) => {
+                info!(target: "auth", user_id, provider = ctx.provider, "mailbox consent parked for confirmation");
+                crate::email::connect_return::pending_landing(ctx.frontend, ctx.to_app, &grant_id)
             }
             Err(e) => {
-                error!(target: "auth", user_id, error = %e, "mailbox-match policy check failed; rejecting connect");
-                return HttpResponse::Found()
-                    .append_header((
-                        "Location",
-                        crate::email::connect_return::connect_landing(
-                            ctx.frontend,
-                            ctx.to_app,
-                            Some("mailbox_check_failed"),
-                        ),
-                    ))
-                    .finish();
+                error!(target: "auth", user_id, error = ?e, "parking outlook grant failed");
+                crate::email::connect_return::connect_landing(
+                    ctx.frontend,
+                    ctx.to_app,
+                    Some("mailbox_check_failed"),
+                )
             }
-        }
+        };
+        return HttpResponse::Found()
+            .append_header(("Location", location))
+            .finish();
     }
 
+    let (user_id, account_type, was_new_user) =
+        match resolve_user_for_oauth(pool, ctx.email, ctx.provider, ctx.frontend).await {
+            Ok(result) => result,
+            Err(response) => return response,
+        };
+
+    // Sign-in: the person who consented is the one signing in, so their own
+    // mailbox is attached to their own account.
     match upsert_email_account(pool, user_id, ctx.email, ctx.tokens).await {
         Ok(account_id) => {
             info!(target: "auth", user_id, account_id, provider = ctx.provider, "mailbox linked");
         }
         Err(e) => {
             error!(target: "auth", user_id, error = %e, provider = ctx.provider, "mailbox link failed");
-            if ctx.session_user_id.is_some() {
-                return HttpResponse::InternalServerError().body("Failed to save account");
-            }
         }
     }
 
-    if ctx.session_user_id.is_some() {
-        HttpResponse::Found()
-            .append_header((
-                "Location",
-                crate::email::connect_return::connect_landing(ctx.frontend, ctx.to_app, None),
-            ))
-            .finish()
+    let token = create_jwt_with_mode(
+        user_id,
+        ctx.email.to_string(),
+        account_type.clone(),
+        None,
+        wayve_security::rbac::login_session_mode(pool, user_id).await,
+    );
+    let landing = if matches!(
+        account_type.as_str(),
+        "organization" | "organization_admin" | "platform_admin"
+    ) {
+        "organization-home"
     } else {
-        let token = create_jwt_with_mode(
-            user_id,
-            ctx.email.to_string(),
-            account_type.clone(),
-            None,
-            wayve_security::rbac::login_session_mode(pool, user_id).await,
-        );
-        let landing = if matches!(
-            account_type.as_str(),
-            "organization" | "organization_admin" | "platform_admin"
-        ) {
-            "organization-home"
-        } else {
-            "home"
-        };
-        // App sign-in via Microsoft mints a session here (the `if` branch above
-        // is a mailbox connect for an already-logged-in user). Record the login
-        // so it pairs with the logout audit event.
-        crate::audit::record_action(
-            pool,
-            req,
-            crate::audit::AuditEvent {
-                actor_user_id: user_id,
-                action: "login",
-                resource_type: "session",
-                resource_id: None,
-                metadata: Some(serde_json::json!({
-                    "method": "microsoft",
-                    "new_user": was_new_user,
-                })),
-            },
-        )
-        .await;
-        HttpResponse::Found()
-            .cookie(auth_cookie(token))
-            .append_header((
-                "Location",
-                format!("{}/{landing}#signup=true", ctx.frontend),
-            ))
-            .finish()
-    }
+        "home"
+    };
+    // App sign-in via Microsoft mints a session here; record the login so it
+    // pairs with the logout audit event.
+    crate::audit::record_action(
+        pool,
+        req,
+        crate::audit::AuditEvent {
+            actor_user_id: user_id,
+            action: "login",
+            resource_type: "session",
+            resource_id: None,
+            metadata: Some(serde_json::json!({
+                "method": "microsoft",
+                "new_user": was_new_user,
+            })),
+        },
+    )
+    .await;
+    HttpResponse::Found()
+        .cookie(auth_cookie(token))
+        .append_header((
+            "Location",
+            format!("{}/{landing}#signup=true", ctx.frontend),
+        ))
+        .finish()
+}
+
+/// Attaches a confirmed Outlook mailbox. Called only from
+/// `pending_grant::confirm_pending`, after the confirming session matched.
+pub(crate) async fn attach_outlook_mailbox(
+    pool: &PgPool,
+    grant: &crate::email::pending_grant::TakenGrant,
+) -> Result<i32> {
+    let tokens = OutlookTokens {
+        access_token: grant.access_token.clone(),
+        refresh_token: grant.refresh_token.clone(),
+        expires_in: grant.expires_in,
+    };
+    upsert_email_account(pool, grant.user_id, &grant.email, &tokens).await
 }
 
 async fn resolve_user_for_oauth(

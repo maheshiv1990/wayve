@@ -26,6 +26,8 @@ const APP_ERRORS: Record<string, string> = {
   missing_code:
     'GitHub didn\'t confirm who installed the app. Ask your Hadal administrator to turn on "Request user authorization during installation" for the GitHub App.',
   not_configured: "Connecting GitHub isn't set up on this server yet.",
+  session_mismatch:
+    "The install finished in a browser that isn't signed in to the Hadal account that started it. Sign in here and connect again.",
 };
 
 // The outcome of a GitHub App install, from the URL GitHub returned to.

@@ -379,6 +379,25 @@ WHERE expires_at IS NULL;
 ALTER TABLE oauth_states ALTER COLUMN expires_at SET NOT NULL;
 ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
+-- A mailbox grant waiting for its owner to confirm it. The OAuth `state` only
+-- proves which Wayve user STARTED a connect, not who approved it, so the
+-- callback parks the tokens here and the mailbox is attached only when that
+-- same user, signed in, confirms (`email::pending_grant`). `id_hash` is the
+-- SHA-256 of the one-time id handed to the browser that finished the consent.
+CREATE TABLE IF NOT EXISTS pending_mailbox_grants (
+    id_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    email TEXT NOT NULL,
+    access_token_iv TEXT NOT NULL,
+    access_token_encrypted TEXT NOT NULL,
+    refresh_token_iv TEXT,
+    refresh_token_encrypted TEXT,
+    expires_in BIGINT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '10 minutes'),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Per-user GitHub OAuth connection (personal accounts). The granted access token
 -- is encrypted at rest (AES-256-GCM) via the `*_iv` / `*_encrypted` pair, exactly
 -- like org_sso_configs.client_secret_*. Lets a personal user import their own

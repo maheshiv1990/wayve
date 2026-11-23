@@ -19,6 +19,7 @@ pub mod oauth;
 mod oauth_flow;
 pub mod outlook;
 mod outlook_oauth;
+pub(crate) mod pending_grant;
 pub mod people;
 pub mod profile;
 pub mod provider;
@@ -129,6 +130,20 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
         .route(
             "/outlook/connect-url",
             web::post().to(outlook_oauth::outlook_connect_url),
+        )
+        // A finished provider consent waits here until the user who started
+        // the connect confirms it (see `pending_grant`).
+        .route(
+            "/email-providers/pending/{id}",
+            web::get().to(pending_grant::get_pending),
+        )
+        .route(
+            "/email-providers/pending/{id}",
+            web::delete().to(pending_grant::cancel_pending),
+        )
+        .route(
+            "/email-providers/pending/{id}/confirm",
+            web::post().to(pending_grant::confirm_pending),
         )
         .route(
             "/email-providers/imap/autodiscover",

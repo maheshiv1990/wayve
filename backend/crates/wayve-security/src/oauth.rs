@@ -64,3 +64,15 @@ pub async fn consume_state(state: &str, pool: &PgPool) -> Result<Option<OAuthSta
         flow: row.get("flow"),
     }))
 }
+
+/// True when the browser finishing an OAuth callback is signed in as the user
+/// who started the flow (its `rwayve_auth` cookie is `SameSite=Lax`, so it
+/// rides along on the provider's top-level redirect).
+///
+/// `state` alone proves which user STARTED a connect, not who approved it: a
+/// consent link forwarded to someone else would otherwise bind *their* provider
+/// account to the starter. Callbacks that attach a third-party account to
+/// `state.user_id` must require this.
+pub fn callback_session_is(req: &actix_web::HttpRequest, started_by: i32) -> bool {
+    crate::jwt::get_user_id_from_request(req) == Some(started_by)
+}

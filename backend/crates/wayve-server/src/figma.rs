@@ -247,8 +247,9 @@ pub struct CallbackQuery {
 
 /// Root-mounted and public: Figma redirects here with the auth code.
 #[get("/figma/oauth/callback")]
-#[instrument(target = "http", skip(pool, query))]
+#[instrument(target = "http", skip(req, pool, query))]
 pub async fn figma_oauth_callback(
+    req: HttpRequest,
     pool: web::Data<PgPool>,
     query: web::Query<CallbackQuery>,
 ) -> impl Responder {
@@ -283,6 +284,13 @@ pub async fn figma_oauth_callback(
     let Some(user_id) = oauth_state.user_id else {
         return err_redirect("invalid_state");
     };
+    // The browser finishing the consent must be signed in as the user who
+    // started it, or a forwarded consent link would bind someone else's
+    // account to the starter.
+    if !wayve_security::oauth::callback_session_is(&req, user_id) {
+        warn!(target: "auth", user_id, "figma callback refused: finishing browser is not the starting user");
+        return err_redirect("session_mismatch");
+    }
 
     let redirect_uri = figma_redirect_uri();
     let token_resp = match HTTP_CLIENT

@@ -77,6 +77,29 @@
   opacity: 0.85;
 }
 
+/* "Connect mailbox?" after the provider's consent (PendingMailboxConfirm). */
+.pending-mailbox-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.pending-mailbox-confirm p {
+  margin: 0;
+}
+
+.pending-mailbox-hint {
+  opacity: 0.75;
+}
+
+.pending-mailbox-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 /* Page wrapper — stacks the in-page search/layout toolbar above the
    3-pane email layout. The global header SearchBar is hidden on /emails
    (see Layout.tsx) and rendered here instead so search + view-mode

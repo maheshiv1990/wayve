@@ -34,6 +34,15 @@ final class EmailTests: XCTestCase {
         XCTAssertNotNil(MailboxConnect.errorMessage(from: URL(string: "fluxze://mailbox-connected?error=new_code")!))
     }
 
+    func testAPendingGrantIsConfirmedNotAssumed() {
+        let callback = URL(string: "fluxze://mailbox-connected?pending=Ab-c_9")!
+        XCTAssertNil(MailboxConnect.errorMessage(from: callback), "a pending grant is not an error")
+        XCTAssertEqual(MailboxConnect.pendingGrant(from: callback), "Ab-c_9")
+        XCTAssertEqual(MailboxConnect.confirmPath(for: "Ab-c_9"), "/api/email-providers/pending/Ab-c_9/confirm")
+        XCTAssertNil(MailboxConnect.pendingGrant(from: URL(string: "fluxze://mailbox-connected")!))
+        XCTAssertNil(MailboxConnect.pendingGrant(from: URL(string: "fluxze://mailbox-connected?pending=")!))
+    }
+
     func testReadsTheNameFromTheProfile() throws {
         let json = #"{"id": 5, "email": "ada@x.test", "first_name": "Ada", "last_name": "  ", "has_password": true}"#
         let profile = try APIClient.decoder.decode(ProfileName.self, from: Data(json.utf8))

@@ -21,6 +21,7 @@ import {
   wakeEmailSync,
 } from "../api/email";
 import { useAuth } from "../auth/useAuth";
+import PendingMailboxConfirm from "./PendingMailboxConfirm";
 import { useEmailLiveRefresh } from "./useEmailLiveRefresh";
 import { useGlobalSearch } from "../search/SearchContext";
 import { useInSplitPane } from "../components/SplitPaneContext";
@@ -640,17 +641,37 @@ export default function Emails() {
   // sync worker imports the mail on a later tick). It can instead return
   // `?error=email_in_use`: the mailbox belongs to a different Wayve user.
   const [oauthError, setOauthError] = useState<string | null>(null);
+  // `#pending_mailbox=<id>`: the provider consent finished, but the mailbox is
+  // attached only once this signed-in account confirms it (see
+  // PendingMailboxConfirm). Bumping `connectedTick` runs the post-connect
+  // refresh below, the same as `#connected=true`.
+  const [pendingGrantId, setPendingGrantId] = useState<string | null>(null);
+  const [connectedTick, setConnectedTick] = useState(0);
+  const markConnected = useCallback(() => setConnectedTick((t) => t + 1), []);
+  const showOauthError = useCallback((m: string) => setOauthError(m), []);
+  const clearPendingGrant = useCallback(() => setPendingGrantId(null), []);
+
+  useEffect(() => {
+    const hashParams = new URLSearchParams(window.location.hash.slice(1));
+    const grant = hashParams.get("pending_mailbox");
+    if (!grant) return;
+    // Drop the id from the address bar and history straight away.
+    window.history.replaceState({}, "", "/emails");
+    const h = window.setTimeout(() => setPendingGrantId(grant), 0);
+    return () => window.clearTimeout(h);
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const hashParams = new URLSearchParams(window.location.hash.slice(1));
     if (
+      connectedTick > 0 ||
       params.get("connected") === "true" ||
       hashParams.get("connected") === "true"
     ) {
       void fetchAccounts();
       setRefreshTick((tick) => tick + 1);
-      window.history.replaceState({}, "", "/emails");
+      if (connectedTick === 0) window.history.replaceState({}, "", "/emails");
 
       let attempts = 0;
       const poll = window.setInterval(() => {
@@ -684,7 +705,7 @@ export default function Emails() {
       window.history.replaceState({}, "", "/emails");
       return () => window.clearTimeout(h);
     }
-  }, [fetchAccounts, setRefreshTick]);
+  }, [fetchAccounts, setRefreshTick, connectedTick]);
 
   // One refresh of the accounts and the first page of the list.
   const refreshMail = useCallback(() => {
@@ -864,6 +885,15 @@ export default function Emails() {
           .filter(Boolean)
           .join(" ")}
       >
+        {pendingGrantId && (
+          <PendingMailboxConfirm
+            grantId={pendingGrantId}
+            accountEmail={user?.email}
+            onConnected={markConnected}
+            onError={showOauthError}
+            onDone={clearPendingGrant}
+          />
+        )}
         {oauthError && (
           <div className="oauth-error-banner" role="alert">
             <button

@@ -41,6 +41,21 @@ enum MailProvider: String, CaseIterable, Identifiable {
 enum MailboxConnect {
     static let callbackScheme = "fluxze"
 
+    /// The one-time grant id from `?pending=<id>`. The server never attaches a
+    /// mailbox from the provider's redirect alone (that only proves who started
+    /// the connect, not who approved it); the signed-in app confirms it with
+    /// `POST /api/email-providers/pending/{id}/confirm`.
+    static func pendingGrant(from callback: URL) -> String? {
+        URLComponents(url: callback, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "pending" }?.value
+            .flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    static func confirmPath(for grant: String) -> String {
+        let id = grant.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? grant
+        return "/api/email-providers/pending/\(id)/confirm"
+    }
+
     /// What to tell the user, or nil when the mailbox was connected.
     static func errorMessage(from callback: URL) -> String? {
         let code = URLComponents(url: callback, resolvingAgainstBaseURL: false)?

@@ -470,172 +470,54 @@ pub async fn oauth_callback(
         }
     }
 
-    // Mailbox-match policy: a managed account (organization or platform) may
-    // only connect the mailbox matching the address it logs into Fluxze with.
-    // Only the connect flow is checked — a Google *signup* creates its account
-    // from this same address, so it matches by construction. A policy-check DB
-    // error fails closed.
-    if !is_signup {
-        match crate::email::account::account_may_attach_mailbox(pool.get_ref(), user_id, email)
-            .await
-        {
-            Ok(true) => {}
-            Ok(false) => {
-                warn!(target: "gmail", user_id, "managed account mailbox connect rejected: authorized address does not match Fluxze login");
-                return HttpResponse::Found()
-                    .insert_header((
-                        actix_web::http::header::LOCATION,
-                        crate::email::connect_return::connect_landing(
-                            &frontend_for_errors,
-                            to_app,
-                            Some("mailbox_must_match_login"),
-                        ),
-                    ))
-                    .finish();
-            }
-            Err(e) => {
-                error!(target: "gmail", user_id, error = %e, "mailbox-match policy check failed; rejecting connect");
-                return HttpResponse::Found()
-                    .insert_header((
-                        actix_web::http::header::LOCATION,
-                        crate::email::connect_return::connect_landing(
-                            &frontend_for_errors,
-                            to_app,
-                            Some("mailbox_check_failed"),
-                        ),
-                    ))
-                    .finish();
-            }
-        }
-    }
-
+    // Connect flow: never attach here. `state` proves who STARTED the connect,
+    // not who approved it, so a consent link forwarded to someone else would
+    // hand their mailbox to the starter. Park the tokens and let the signed-in
+    // starter confirm (`email::pending_grant`), where every policy check runs.
     // Sign-in asks Google only who the user is (`GoogleGrant::SignIn`), so its
-    // token can't read mail and is never stored as a mailbox; the user connects
-    // Gmail separately from the Emails page.
-    //
-    // Cross-user mailbox guard: never attach a second copy of a mailbox already
-    // owned by a different Wayve user.
-    let attach_mailbox = if is_signup {
-        false
-    } else {
-        match crate::email::account::email_owned_by_other_user(pool.get_ref(), email, user_id).await
-        {
-            Ok(Some(other_user_id)) => {
-                warn!(
-                    target: "gmail",
-                    email,
-                    attempted_user = user_id,
-                    existing_user = other_user_id,
-                    "rejecting Gmail connect — already connected to another Wayve user"
-                );
-                let frontend = crate::config::frontend_url();
-                return HttpResponse::Found()
-                    .insert_header((
-                        actix_web::http::header::LOCATION,
-                        crate::email::connect_return::connect_landing(
-                            &frontend,
-                            to_app,
-                            Some("email_in_use"),
-                        ),
-                    ))
-                    .finish();
-            }
-            Ok(None) => true,
-            Err(e) => {
-                error!(
-                    target: "gmail",
-                    error = %e,
-                    "duplicate-account precheck failed; failing open to existing upsert"
-                );
-                true
-            }
-        }
-    };
-
-    if attach_mailbox {
-        let account_id = match upsert_connected_email_account(
+    // token can't read mail and is never stored as a mailbox.
+    if !is_signup {
+        let parked = crate::email::pending_grant::park(
             pool.get_ref(),
-            ConnectedEmailAccount {
-                email,
+            crate::email::pending_grant::ParkedGrant {
                 user_id,
                 provider: MailProvider::Google,
+                email,
                 access_token,
                 refresh_token: Some(refresh_token),
                 expires_in,
             },
         )
-        .await
-        {
-            Ok(id) => {
-                info!(
-                    "Gmail account connected: {} (user_id={}, account_id={})",
-                    email, user_id, id
-                );
-                id
+        .await;
+        let frontend = crate::config::frontend_url();
+        return match parked {
+            Ok(grant_id) => {
+                info!(target: "gmail", user_id, "gmail consent parked for confirmation");
+                HttpResponse::Found()
+                    .insert_header((
+                        actix_web::http::header::LOCATION,
+                        crate::email::connect_return::pending_landing(&frontend, to_app, &grant_id),
+                    ))
+                    .finish()
             }
             Err(e) => {
-                error!("Failed to save Gmail account {}: {:?}", email, e);
-                return HttpResponse::InternalServerError().body("Failed to save account");
+                error!(target: "gmail", user_id, error = ?e, "parking gmail grant failed");
+                HttpResponse::Found()
+                    .insert_header((
+                        actix_web::http::header::LOCATION,
+                        crate::email::connect_return::connect_landing(
+                            &frontend,
+                            to_app,
+                            Some("mailbox_check_failed"),
+                        ),
+                    ))
+                    .finish()
             }
         };
-
-        // Fresh consent may have just granted the contacts scopes; clear the
-        // throttle so the next sync tick fetches Google profile photos.
-        let _ = sqlx::query("UPDATE email_accounts SET photos_synced_at = NULL WHERE id = $1")
-            .bind(account_id)
-            .execute(pool.get_ref())
-            .await;
-
-        let pool_clone = pool.clone();
-        let token_clone = access_token.to_string();
-        actix_web::rt::spawn(async move {
-            match sync_account_recent(pool_clone.get_ref(), account_id, &token_clone, 50).await {
-                Ok(_) => info!(target: "gmail", user_id, account_id, "recent email sync primed"),
-                Err(e) => {
-                    warn!(target: "gmail", user_id, account_id, error = ?e, "recent email sync failed")
-                }
-            }
-        });
-
-        // Arm the Gmail watch so new mail pushes to Pub/Sub immediately.
-        // Best-effort: the renewal worker re-arms it, and this is a no-op when
-        // GMAIL_PUSH_TOPIC is unset.
-        let watch_pool = pool.clone();
-        let watch_token = access_token.to_string();
-        actix_web::rt::spawn(async move {
-            if let Err(e) = crate::email::gmail_push::start_watch(
-                watch_pool.get_ref(),
-                account_id,
-                &watch_token,
-            )
-            .await
-            {
-                warn!(target: "gmail", user_id, account_id, error = ?e, "gmail watch arm failed");
-            }
-        });
-
-        let pool_clone = pool.clone();
-        let token_clone = access_token.to_string();
-        actix_web::rt::spawn(async move {
-            match crate::scheduler::google_calendar::import_upcoming_events(
-                pool_clone.get_ref(),
-                user_id,
-                account_id,
-                &token_clone,
-            )
-            .await
-            {
-                Ok(n) => {
-                    info!(target: "scheduler", user_id, account_id, count = n, "calendar import done")
-                }
-                Err(e) => {
-                    warn!(target: "scheduler", user_id, account_id, error = %e, "calendar import failed")
-                }
-            }
-        });
     }
 
-    info!(target: "gmail", user_id, signup = is_signup, "redirecting to frontend");
+    // From here on this is a sign-in (connects returned above).
+    info!(target: "gmail", user_id, "google sign-in complete; redirecting to frontend");
 
     let frontend = crate::config::frontend_url();
 
@@ -645,56 +527,122 @@ pub async fn oauth_callback(
         .await
         .unwrap_or_else(|_| "personal".to_string());
 
-    let redirect = if is_signup {
-        let landing_path = if matches!(
-            account_type.as_str(),
-            "organization" | "organization_admin" | "platform_admin"
-        ) {
-            "organization-home"
-        } else {
-            "home"
-        };
-        if was_new_user {
-            format!("{}/{landing_path}#signup=true&new=true", frontend)
-        } else {
-            format!("{}/{landing_path}#signup=true", frontend)
-        }
+    let landing_path = if matches!(
+        account_type.as_str(),
+        "organization" | "organization_admin" | "platform_admin"
+    ) {
+        "organization-home"
     } else {
-        crate::email::connect_return::connect_landing(&frontend, to_app, None)
+        "home"
+    };
+    let redirect = if was_new_user {
+        format!("{}/{landing_path}#signup=true&new=true", frontend)
+    } else {
+        format!("{}/{landing_path}#signup=true", frontend)
     };
 
-    let mut response = HttpResponse::Found();
-    response.append_header(("Location", redirect));
+    let session_token = create_jwt_with_mode(
+        user_id,
+        email.to_string(),
+        account_type,
+        None,
+        rbac::login_session_mode(pool.get_ref(), user_id).await,
+    );
+    crate::audit::record_action(
+        pool.get_ref(),
+        &req,
+        crate::audit::AuditEvent {
+            actor_user_id: user_id,
+            action: "login",
+            resource_type: "session",
+            resource_id: None,
+            metadata: Some(serde_json::json!({
+                "method": "google",
+                "new_user": was_new_user,
+            })),
+        },
+    )
+    .await;
 
-    if is_signup {
-        let session_token = create_jwt_with_mode(
+    HttpResponse::Found()
+        .append_header(("Location", redirect))
+        .cookie(auth_cookie(session_token))
+        .finish()
+}
+
+/// Attaches a confirmed Google mailbox to its user and primes it: recent mail,
+/// the push watch, and upcoming calendar events. Called only from
+/// `pending_grant::confirm_pending`, after the confirming session matched.
+pub(crate) async fn attach_google_mailbox(
+    pool: &PgPool,
+    grant: &crate::email::pending_grant::TakenGrant,
+) -> Result<i32> {
+    let user_id = grant.user_id;
+    let account_id = upsert_connected_email_account(
+        pool,
+        ConnectedEmailAccount {
+            email: &grant.email,
             user_id,
-            email.to_string(),
-            account_type,
-            None,
-            rbac::login_session_mode(pool.get_ref(), user_id).await,
-        );
-        response.cookie(auth_cookie(session_token));
-        // Only this branch mints a session, so only it records a login to pair
-        // with the logout audit event; the `else` branch is a mailbox connect.
-        crate::audit::record_action(
-            pool.get_ref(),
-            &req,
-            crate::audit::AuditEvent {
-                actor_user_id: user_id,
-                action: "login",
-                resource_type: "session",
-                resource_id: None,
-                metadata: Some(serde_json::json!({
-                    "method": "google",
-                    "new_user": was_new_user,
-                })),
-            },
-        )
-        .await;
-    }
+            provider: MailProvider::Google,
+            access_token: &grant.access_token,
+            refresh_token: grant.refresh_token.as_deref(),
+            expires_in: grant.expires_in,
+        },
+    )
+    .await?;
+    info!(target: "gmail", user_id, account_id, "Gmail account connected");
 
-    response.finish()
+    // Fresh consent may have just granted the contacts scopes; clear the
+    // throttle so the next sync tick fetches Google profile photos.
+    let _ = sqlx::query("UPDATE email_accounts SET photos_synced_at = NULL WHERE id = $1")
+        .bind(account_id)
+        .execute(pool)
+        .await;
+
+    let sync_pool = pool.clone();
+    let token = grant.access_token.clone();
+    actix_web::rt::spawn(async move {
+        match sync_account_recent(&sync_pool, account_id, &token, 50).await {
+            Ok(_) => info!(target: "gmail", user_id, account_id, "recent email sync primed"),
+            Err(e) => {
+                warn!(target: "gmail", user_id, account_id, error = ?e, "recent email sync failed")
+            }
+        }
+    });
+
+    // Arm the Gmail watch so new mail pushes to Pub/Sub immediately.
+    // Best-effort: the renewal worker re-arms it, and this is a no-op when
+    // GMAIL_PUSH_TOPIC is unset.
+    let watch_pool = pool.clone();
+    let token = grant.access_token.clone();
+    actix_web::rt::spawn(async move {
+        if let Err(e) = crate::email::gmail_push::start_watch(&watch_pool, account_id, &token).await
+        {
+            warn!(target: "gmail", user_id, account_id, error = ?e, "gmail watch arm failed");
+        }
+    });
+
+    let calendar_pool = pool.clone();
+    let token = grant.access_token.clone();
+    actix_web::rt::spawn(async move {
+        match crate::scheduler::google_calendar::import_upcoming_events(
+            &calendar_pool,
+            user_id,
+            account_id,
+            &token,
+        )
+        .await
+        {
+            Ok(n) => {
+                info!(target: "scheduler", user_id, account_id, count = n, "calendar import done")
+            }
+            Err(e) => {
+                warn!(target: "scheduler", user_id, account_id, error = %e, "calendar import failed")
+            }
+        }
+    });
+
+    Ok(account_id)
 }
 
 #[cfg(test)]
