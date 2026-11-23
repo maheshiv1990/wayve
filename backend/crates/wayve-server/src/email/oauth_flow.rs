@@ -565,6 +565,7 @@ pub async fn oauth_callback(
     .await;
 
     HttpResponse::Found()
+        // casa-allow: open-redirect -- `redirect` is FRONTEND_URL plus a fixed landing path
         .append_header(("Location", redirect))
         .cookie(auth_cookie(session_token))
         .finish()

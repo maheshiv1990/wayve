@@ -288,6 +288,7 @@ async fn finalize_oauth_session(
             }
         };
         return HttpResponse::Found()
+            // casa-allow: open-redirect -- `location` is a connect_return landing (FRONTEND_URL or the app callback)
             .append_header(("Location", location))
             .finish();
     }

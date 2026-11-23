@@ -2,6 +2,28 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Security: CASA compliance (mandatory for every change)
+
+The app holds restricted Gmail scopes, so it must pass Google's yearly CASA assessment. **Every code change, current or future, must satisfy the CASA requirements in [docs/security/casa.md](docs/security/casa.md).** That file lists all 48 requirements with the concrete rule for this repo.
+
+Before writing or committing any change:
+- Read the rows of `docs/security/casa.md` that the change touches. A new endpoint always touches access control (3.1.x), input validation (5.1.x) and logging (6.5.1).
+- Do not introduce a violation, even when asked for a quick fix. If the request cannot be met without one, stop and tell the user which requirement it breaks and offer a compliant alternative.
+- Never weaken an existing control to make something work: no longer JWT lifetime, no disabled TLS verification, no auth bypass, no plaintext fallback, no new credential in a URL, no secret in a log.
+- A dependency change requires `cargo audit` + `cargo deny check` (backend) or `npm audit --audit-level=high` (frontend) to pass.
+- If you notice existing code that violates a requirement, report it and add it to the "Known gaps" table in that file. Do not silently leave it.
+- State in the commit or PR description which CASA rows were checked when the change touches auth, sessions, access control, crypto, input handling, uploads, logging or dependencies.
+
+### The gate (enforced, not optional)
+
+Every check judges only what a change **adds**; existing code with known gaps is not re-judged until an edit adds a violation.
+- **While Claude edits:** a PostToolUse hook (`.claude/settings.json`) runs `scripts/casa_check.py lint --hook` on each edited file and blocks on an added violation. A Stop hook runs `scripts/verify.sh quick` on the uncommitted changes; Claude cannot finish a turn while it fails.
+- **`git commit`:** `.githooks/pre-commit` runs `scripts/verify.sh quick --staged` (CASA rules, rustfmt + `clippy -D warnings` if Rust is staged, `tsc` + ESLint if frontend is staged, gitleaks), then `scripts/claude-review.sh`, a read-only Claude review of the staged diff against this section and `docs/security/casa.md`. A review FAIL blocks the commit.
+- **`git push`:** `.githooks/pre-push` runs `scripts/verify.sh full` on the pushed commits: the quick checks, `cargo audit` (fails only on advisories the lockfile change adds) + `cargo deny check licenses bans sources` when `Cargo.lock`/`Cargo.toml` changed, `npm audit --audit-level=high` when `package-lock.json` changed, `vitest related` for changed frontend files, gitleaks over the commits. `CASA_BACKEND_TESTS=1` adds `cargo test`.
+- **New clone:** run `scripts/install-hooks.sh` once. `python3 scripts/casa_check.py list-rules` lists the rules; `lint --all` shows every finding including old ones (audit only).
+- A rule hit that is provably safe gets `// casa-allow: <rule-id> -- <justification>` on the same or previous line; the Claude review audits each one. Test samples that look like secrets get `// gitleaks:allow`.
+- Never bypass the gate (`--no-verify`, deleting a rule or test, loosening a check) without the user's explicit approval. `CASA_SKIP_CLAUDE_REVIEW=1` skips only the Claude review (e.g. offline) and says so.
+
 ## Repo layout
 
 - `backend/` — Rust + Actix Web 4 **Cargo workspace** (`backend/Cargo.toml`, resolver 2). Three crates under `backend/crates/`: `wayve-server` (the binary, package name `rwayve` — all feature modules, routes, workers), `wayve-security` (auth + crypto: jwt, rbac, api_key, encryption, oauth, password, sso), and `wayve-db` (Postgres pool + retry loop). Shared dep versions are centralized in the workspace root's `[workspace.dependencies]`. Postgres via sqlx, Redis for cache, Gmail OAuth + sync, WebSocket chat/call, AES-256-GCM at-rest encryption. See `backend/WORKSPACE.md` for the extraction history and crate boundaries.
