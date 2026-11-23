@@ -223,9 +223,10 @@ final class EmailsStore: ObservableObject {
     }
 
     /// The user's own mailboxes can be removed here; an inbox someone shared
-    /// with them can't (its owner manages it).
+    /// with them can't (its owner manages it), and neither can the account's
+    /// primary email.
     static func canDisconnect(_ account: MailAccount) -> Bool {
-        account.isShared != true
+        account.isShared != true && account.isPrimary != true
     }
 
     /// Lists one mailbox's mail, or every mailbox's with nil. A label belongs to

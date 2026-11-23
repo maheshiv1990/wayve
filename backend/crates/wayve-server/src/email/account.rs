@@ -231,7 +231,13 @@ pub async fn load_account_summaries_for_user(pool: &PgPool, user_id: i32) -> Res
           ) AS unread_count,
           a.is_shared,
           a.shared_label,
-          (a.user_id = $1) AS is_owner
+          (a.user_id = $1) AS is_owner,
+          (a.user_id = $1 AND EXISTS (
+             SELECT 1 FROM users u
+              WHERE u.id = $1
+                AND u.account_type = 'personal'
+                AND lower(u.email) = lower(a.email)
+          )) AS is_primary
         FROM email_accounts a
         LEFT JOIN emails e ON e.account_id = a.id
         LEFT JOIN shared_inbox_members m

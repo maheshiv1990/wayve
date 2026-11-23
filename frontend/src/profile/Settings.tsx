@@ -40,6 +40,8 @@ import { useIsNarrow } from "../components/useIsNarrow";
 type Account = {
   id: number;
   email: string;
+  // The account's own sign-in address; the server refuses to remove it.
+  is_primary?: boolean;
 };
 
 const BYTES_IN_KB = 1024;
@@ -624,12 +626,14 @@ export default function Settings({
                       >
                         {acc.email}
                       </span>
-                      <button
-                        className="settings-account-delete"
-                        onClick={() => void remove(acc.id, acc.email)}
-                      >
-                        Remove
-                      </button>
+                      {!acc.is_primary && (
+                        <button
+                          className="settings-account-delete"
+                          onClick={() => void remove(acc.id, acc.email)}
+                        >
+                          Remove
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
