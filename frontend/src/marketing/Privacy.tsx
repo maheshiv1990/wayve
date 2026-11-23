@@ -21,19 +21,9 @@ const GOOGLE_SCOPES: { scope: string; access: string; use: string }[] = [
     use: "To identify each connected mailbox, so you can tell your mailboxes apart when you connect more than one, and, for organization accounts, to confirm it matches the address you sign in with.",
   },
   {
-    scope: "gmail.readonly",
-    access: "Your Gmail messages, threads, labels and attachments.",
-    use: "To show your inbox, conversations, search results and attachments in the app.",
-  },
-  {
     scope: "gmail.modify",
-    access: "The state and labels of your Gmail messages.",
-    use: "To apply the actions you take in the app — mark read or unread, star, label, move to Trash and restore — to your Gmail account.",
-  },
-  {
-    scope: "gmail.send",
-    access: "Sending email from your Gmail account.",
-    use: "To send the messages, replies and meeting invitations you write and choose to send. We never send email you have not asked us to send.",
+    access: "Your Gmail messages, threads, labels and attachments, and permission to send mail from your account.",
+    use: "To show your inbox and search results, and carry out actions you choose in the app: send messages you write, mark messages read or unread, star or label them, and move them to Trash or restore them.",
   },
   {
     scope: "calendar.readonly",
