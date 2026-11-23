@@ -75,12 +75,27 @@ export function toAppShell(indexHtml: string): string {
   );
 }
 
+/** The session cookie (AUTH_COOKIE_NAME in wayve-security/src/jwt.rs). */
+export const SESSION_COOKIE = "rwayve_auth";
+
+/** Whether a Cookie header carries a non-empty session cookie. */
+export function hasSessionCookie(cookieHeader: string | undefined): boolean {
+  if (!cookieHeader) return false;
+  return cookieHeader.split(";").some((part) => {
+    const [name, ...value] = part.trim().split("=");
+    return name === SESSION_COOKIE && value.join("=") !== "";
+  });
+}
+
 /**
  * Whether a document request for `url` (path plus optional query) gets the
- * crawler page. Only the home page does; nginx.prod.conf mirrors this with
- * `location = /`.
+ * crawler page. Only the home page does, and only for a browser without a
+ * session cookie: a signed-in user is about to be redirected to their home, so
+ * they get the shell instead. nginx.prod.conf mirrors this in `location = /`.
  */
-export function servesCrawlerPage(url: string): boolean {
+export function servesCrawlerPage(url: string, cookieHeader?: string): boolean {
   const path = url.split(/[?#]/, 1)[0];
-  return path === "/" || path === "/index.html";
+  return (
+    (path === "/" || path === "/index.html") && !hasSessionCookie(cookieHeader)
+  );
 }

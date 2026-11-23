@@ -21,7 +21,14 @@ import CreatePasswordModal from "../recovery/CreatePasswordModal";
 import { getProfile } from "../api/profile";
 import { getMe, logout as logoutRequest, saveUserPublicKey } from "../api/Auth";
 import { apiFetch } from "../api/client";
-import { clearAuthToken, getAuthToken, setAuthToken } from "./token";
+import {
+  clearAuthToken,
+  getAuthToken,
+  setAuthToken,
+  setSessionHint,
+} from "./token";
+import { takeBootMe } from "./bootMe";
+import { getApiBase } from "../config/env";
 import { useIdleLogout } from "./useIdleLogout";
 import { getFontConfig } from "../api/platformUi";
 import {
@@ -39,7 +46,7 @@ import { forgetOpenRepo } from "../github/openRepoSession";
 import { forgetAiConversation } from "../aichat/conversationSession";
 import { logger } from "../utils/logger";
 import { isDesktopApp } from "../utils/desktop";
-import { normalizeAccountType } from "./accountHome";
+import { homePathForUser, normalizeAccountType } from "./accountHome";
 import { parseJwt, resolveBootToken } from "./bootToken";
 import { defaultAccessForAccount } from "./defaultAccess";
 import {
@@ -130,29 +137,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // time the bootstrap effect runs.
   const [boot] = useState(resolveBootToken);
 
-  // Optimistic init: trust a non-expired JWT immediately so the app renders
-  // without a round-trip. /api/me below confirms it and logs us out on 401.
-  const [user, setUser] = useState<UserType | null>(() => {
-    if (!boot.token) return null;
-    const claims = parseJwt(boot.token);
-    const access = claims ? defaultAccessForAccount(claims.account_type) : null;
-    return claims
-      ? {
-          email: claims.email,
-          id: claims.sub,
-          account_type: normalizeAccountType(claims.account_type),
-          effective_role: access?.effective_role,
-          role_label: access?.role_label,
-          scope: access?.scope ?? null,
-          permissions: access?.permissions ?? [],
-          organization_id: claims.organization_id ?? null,
-          // The JWT carries no org slug/name — /api/me fills these in below.
-          organization_slug: null,
-          organization_name: null,
-        }
-      : null;
-  });
-  const [initializing, setInitializing] = useState(() => !getAuthToken());
+  // No user until /api/me answers, even when an SSO landing put a token in the
+  // URL. A user guessed from the JWT (it carries no role, mode or switch flag)
+  // sent the landing redirects to the wrong page and then corrected itself;
+  // waiting for /api/me costs one round trip on that rare path and makes every
+  // first render the right one. Protected pages show PageLoading meanwhile.
+  const [user, setUser] = useState<UserType | null>(null);
+  const [initializing, setInitializing] = useState(true);
 
   // Setting `pendingMnemonic` renders the seed modal. `pendingWrapJob` is the
   // closure that modal calls only after the user confirms they wrote the words
@@ -423,7 +414,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     void (async () => {
       try {
-        const res = await getMe(token, ctrl.signal);
+        // main.tsx already sent this check alongside /api/config (cookie
+        // sessions only; a URL token needs the bearer header getMe adds).
+        const early = token ? null : takeBootMe(getApiBase());
+        const res = await (early ?? getMe(token, ctrl.signal));
+        // StrictMode's dev double-mount: the early response isn't tied to this
+        // controller, so bail out by hand once this run has been cancelled.
+        if (ctrl.signal.aborted) return;
 
         if (res.status === 401) {
           if (authVersion.current > 0) {
@@ -467,6 +464,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           chat_encrypt_files: data.chat_encrypt_files ?? true,
           meeting_alert_minutes: data.meeting_alert_minutes ?? 10,
         };
+        // A confirmed session: from now on a reload of /, /login or /register
+        // waits for /api/me instead of flashing the public page, and starts
+        // downloading this user's home page meanwhile.
+        setSessionHint(homePathForUser(nextUser));
         // Only patch state if the server sees a different user, so the
         // optimistic claims don't trigger a pointless re-render.
         setUser((prev) =>
@@ -536,6 +537,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ) => {
     authVersion.current += 1;
     setAuthToken(token);
+    setSessionHint();
     // Start every session with the sidebar expanded ("0"); Layout reads this on
     // mount. Best-effort: private mode just no-ops, and expanded is the default.
     try {

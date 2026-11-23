@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { APP_LOADERS, SPLIT_APPS } from "../components/LayoutConfig";
 import {
+  bootPreloadPath,
   loadOrganizationAdminHome,
   loadPlatformAdminHome,
   loaderForPath,
@@ -40,6 +41,22 @@ describe("loaderForPath", () => {
     expect(loaderForPath("/user-stories/4")).toBeNull();
     expect(loaderForPath("/login")).toBeNull();
     expect(loaderForPath("/no-such-page")).toBeNull();
+  });
+});
+
+describe("bootPreloadPath", () => {
+  it("preloads the remembered home on a public entry page", () => {
+    for (const entry of ["/", "/login", "/register", "/register-business"]) {
+      expect(bootPreloadPath(entry, "/organization/home")).toBe(
+        "/organization/home"
+      );
+    }
+  });
+
+  it("preloads the page itself everywhere else, or without a hint", () => {
+    expect(bootPreloadPath("/scheduler", "/home")).toBe("/scheduler");
+    expect(bootPreloadPath("/login", null)).toBe("/login");
+    expect(bootPreloadPath("/", null)).toBe("/");
   });
 });
 

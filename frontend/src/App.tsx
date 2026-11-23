@@ -1,6 +1,6 @@
 import { Routes, Route, Navigate, useParams } from "react-router-dom";
 import { useLocation } from "react-router-dom";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactElement } from "react";
 
 // <Navigate to="..."/> can't interpolate a dynamic `:slug` from the URL, so
 // this wrapper reads the param and forwards to /docs/services/:slug.
@@ -23,6 +23,7 @@ import ResetPassword from "./auth/ResetPassword";
 import VerifyEmail from "./auth/VerifyEmail";
 import RecoverWithMnemonicPage from "./auth/RecoverWithMnemonic";
 import { useAuth } from "./auth/useAuth";
+import { hasSessionHint } from "./auth/token";
 import { homePathForUser, normalizeAccountType } from "./auth/accountHome";
 import { canViewIntegrations } from "./auth/permissions";
 import { SPLIT_APPS } from "./components/LayoutConfig";
@@ -141,7 +142,7 @@ const RequestsPage = lazy(() => import("./requests/RequestsPage"));
 const TracingDashboard = lazy(() => import("./tracing/TracingDashboard"));
 
 export default function App() {
-  const { user } = useAuth();
+  const { user, initializing } = useAuth();
   const location = useLocation();
 
   const accountHome = homePathForUser(user).toLowerCase();
@@ -163,33 +164,33 @@ export default function App() {
     <Navigate to={accountHome} replace />
   );
 
+  // The public entry pages redirect a signed-in user to their home. While the
+  // session check is in flight we can't know yet, so when this browser was
+  // signed in last time (the session hint) they wait for it instead of
+  // flashing the marketing page or the login form first. Visitors with no hint
+  // see the page at once, as before.
+  const awaitingSession = initializing && hasSessionHint();
+  const publicEntry = (page: ReactElement) =>
+    awaitingSession ? (
+      <PageLoading fullPage />
+    ) : user ? (
+      (redirectToAccountHome ?? page)
+    ) : (
+      page
+    );
+
   // The route table as a render function: the main view renders it at the
   // browser URL, and split panes (PathPane) render it at a tab's URL.
   const renderRoutes = (paneLocation?: string) => (
     <Routes location={paneLocation}>
-      <Route
-        path="/"
-        element={user ? (redirectToAccountHome ?? <Home />) : <Home />}
-      />
+      <Route path="/" element={publicEntry(<Home />)} />
 
       {/* Public routes. */}
-      <Route
-        path="/login"
-        element={user ? (redirectToAccountHome ?? <Login />) : <Login />}
-      />
-      <Route
-        path="/register"
-        element={user ? (redirectToAccountHome ?? <Register />) : <Register />}
-      />
+      <Route path="/login" element={publicEntry(<Login />)} />
+      <Route path="/register" element={publicEntry(<Register />)} />
       <Route
         path="/register-business"
-        element={
-          user ? (
-            (redirectToAccountHome ?? <RegisterBusiness />)
-          ) : (
-            <RegisterBusiness />
-          )
-        }
+        element={publicEntry(<RegisterBusiness />)}
       />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />

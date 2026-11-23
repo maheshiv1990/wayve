@@ -72,4 +72,16 @@ describe("app shell (app.html)", () => {
       expect(servesCrawlerPage(route)).toBe(false);
     }
   });
+
+  it("gives a signed-in browser the shell on the home page too", () => {
+    expect(servesCrawlerPage("/", "rwayve_auth=eyJhbGci.x.y")).toBe(false);
+    expect(servesCrawlerPage("/", "theme=dark; rwayve_auth=abc==; x=1")).toBe(
+      false
+    );
+    // No cookie, other cookies, or the empty cookie logout leaves behind.
+    expect(servesCrawlerPage("/", undefined)).toBe(true);
+    expect(servesCrawlerPage("/", "theme=dark")).toBe(true);
+    expect(servesCrawlerPage("/", "rwayve_auth=")).toBe(true);
+    expect(servesCrawlerPage("/", "rwayve_auth_old=abc")).toBe(true);
+  });
 });

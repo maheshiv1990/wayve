@@ -41,6 +41,28 @@ export function loaderForPath(pathname: string): Loader | null {
   return ROUTE_LOADERS.get(path.toLowerCase()) ?? null;
 }
 
+/** The public entry pages that send a signed-in user on to their home. */
+const PUBLIC_ENTRY_PATHS = new Set([
+  "/",
+  "/login",
+  "/register",
+  "/register-business",
+]);
+
+/**
+ * The page to preload at boot. On a public entry page with a known home (the
+ * session hint), that's the home page the user is about to be redirected to;
+ * otherwise the page itself.
+ */
+export function bootPreloadPath(
+  pathname: string,
+  homeFromHint: string | null
+): string {
+  return PUBLIC_ENTRY_PATHS.has(pathname) && homeFromHint
+    ? homeFromHint
+    : pathname;
+}
+
 /**
  * Begins loading the page at `pathname`. Fire-and-forget: a failed download is
  * ignored here; lazy() makes the same import when the route renders and the

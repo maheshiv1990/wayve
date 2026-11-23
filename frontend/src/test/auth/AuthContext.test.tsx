@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "../../auth/AuthContext";
-import { clearAuthToken, getAuthToken, setAuthToken } from "../../auth/token";
+import {
+  clearAuthToken,
+  getAuthToken,
+  hasSessionHint,
+  sessionHomePath,
+  setAuthToken,
+  setSessionHint,
+} from "../../auth/token";
+import { parseJwt } from "../../auth/bootToken";
 import { useAuth } from "../../auth/useAuth";
 
 // Tiny consumer that surfaces auth state for assertions.
@@ -76,19 +84,54 @@ describe("AuthContext.resolveBootToken", () => {
     expect(window.location.search).toContain("token=");
   });
 
-  it("consumes #token= when #signup=true marker is present (Google signup)", () => {
+  it("consumes #token= when #signup=true marker is present (Google signup)", async () => {
     renderProvider(`/home#signup=true&token=${VALID_JWT}`);
 
     expect(localStorage.getItem("token")).toBeNull();
     expect(getAuthToken()).toBe(VALID_JWT);
-    expect(screen.getByTestId("user-email").textContent).toBe(
-      "alice@example.com"
-    );
-    expect(screen.getByTestId("user-id").textContent).toBe("99");
-
     // token fragment should be stripped from the URL.
     expect(window.location.search).not.toContain("token=");
     expect(window.location.hash).toBe("");
+
+    // The user comes from /api/me, which is sent the URL token as a bearer.
+    await waitFor(() =>
+      expect(screen.getByTestId("user-email").textContent).toBe(
+        "alice@example.com"
+      )
+    );
+    expect(screen.getByTestId("user-id").textContent).toBe("99");
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(String(url)).toMatch(/\/api\/me$/);
+    expect(
+      (init as RequestInit).headers as Record<string, string>
+    ).toMatchObject({ Authorization: `Bearer ${VALID_JWT}` });
+  });
+
+  it("renders no user until /api/me answers, even with a URL token", async () => {
+    // A user guessed from the JWT has no role, mode or switch flag, and sent
+    // landing redirects to the wrong page before /api/me corrected them.
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockReturnValue(
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        })
+      )
+    );
+    renderProvider(`/home#sso=true&token=${VALID_JWT}`);
+    expect(screen.getByTestId("user-email").textContent).toBe("anon");
+
+    answer({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: 99, email: "alice@example.com" }),
+    } as unknown as Response);
+    await waitFor(() =>
+      expect(screen.getByTestId("user-email").textContent).toBe(
+        "alice@example.com"
+      )
+    );
   });
 
   it("expands the left sidebar on a Google signup/login landing", () => {
@@ -124,21 +167,49 @@ describe("AuthContext.resolveBootToken", () => {
     expect(window.location.search).toContain("token=");
   });
 
-  it("uses the in-memory token if present and no URL token", () => {
+  it("uses the in-memory token if present and no URL token", async () => {
     setAuthToken(VALID_JWT);
     renderProvider("/home");
-    expect(screen.getByTestId("user-email").textContent).toBe(
-      "alice@example.com"
+    await waitFor(() =>
+      expect(screen.getByTestId("user-email").textContent).toBe(
+        "alice@example.com"
+      )
     );
+    const [, init] = vi.mocked(fetch).mock.calls[0];
+    expect(
+      (init as RequestInit).headers as Record<string, string>
+    ).toMatchObject({ Authorization: `Bearer ${VALID_JWT}` });
   });
 
   it("decodes JWT payloads that use base64url characters", () => {
-    setAuthToken(BASE64URL_PAYLOAD_JWT);
+    // login() still reads the account type from the token it is handed.
+    expect(parseJwt(BASE64URL_PAYLOAD_JWT)).toMatchObject({
+      sub: 99,
+      email: "alice@example.com",
+    });
+  });
+
+  it("marks the browser as signed in once /api/me confirms a session", async () => {
+    expect(hasSessionHint()).toBe(false);
     renderProvider("/home");
-    expect(screen.getByTestId("user-email").textContent).toBe(
-      "alice@example.com"
+    await waitFor(() => expect(hasSessionHint()).toBe(true));
+    // ...recording where this user lands, for the boot preload.
+    expect(sessionHomePath()).toBe("/home");
+  });
+
+  it("drops the session hint when /api/me says 401", async () => {
+    setSessionHint();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        text: async () => "",
+        json: async () => ({}),
+      } as unknown as Response)
     );
-    expect(screen.getByTestId("user-id").textContent).toBe("99");
+    renderProvider("/home");
+    await waitFor(() => expect(hasSessionHint()).toBe(false));
   });
 
   it("clears stored token on /api/me 401 but does NOT hard-redirect", async () => {
