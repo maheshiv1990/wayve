@@ -912,6 +912,11 @@ ALTER TABLE meetings ADD COLUMN IF NOT EXISTS zoom_join_url_iv TEXT;
 ALTER TABLE meetings ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'wayve';
 ALTER TABLE meetings ADD COLUMN IF NOT EXISTS google_event_id TEXT;
 ALTER TABLE meetings ADD COLUMN IF NOT EXISTS account_id INTEGER;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_meetings_account') THEN
+    ALTER TABLE meetings ADD CONSTRAINT fk_meetings_account FOREIGN KEY (account_id) REFERENCES email_accounts(id) ON DELETE CASCADE;
+  END IF;
+END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS meetings_google_event_uniq
   ON meetings(user_id, google_event_id) WHERE google_event_id IS NOT NULL;
 

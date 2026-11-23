@@ -9,4 +9,11 @@
 # 50x page, which the stock image's entrypoint renders at start.
 FROM nginx:1.31-alpine AS runtime
 
-RUN apk upgrade --no-cache
+RUN apk upgrade --no-cache \
+    && apk add --no-cache libcap \
+    && setcap 'cap_net_bind_service=+ep' /usr/sbin/nginx \
+    && touch /var/run/nginx.pid \
+    && chown -R nginx:nginx /var/run/nginx.pid /var/cache/nginx /var/log/nginx /etc/nginx
+
+USER nginx
+
