@@ -235,4 +235,58 @@ mod tests {
         delete_user(&pool, owner).await;
         delete_user(&pool, other).await;
     }
+
+    #[actix_web::test]
+    #[serial_test::serial]
+    async fn a_personal_accounts_primary_email_cannot_be_removed() {
+        let mock = MockServer::start().await;
+        set_env(&mock);
+        revoke_mock(&mock, 200, 0, None).await;
+
+        let pool = test_pool().await;
+        let email = random_email();
+        let user = insert_local_user(&pool, &email, "pw").await;
+        // Same address as the sign-in email, in a different case.
+        let primary = connect(
+            &pool,
+            user,
+            &email.to_uppercase(),
+            MailProvider::Google,
+            "refresh-primary",
+        )
+        .await;
+        let extra = connect(
+            &pool,
+            user,
+            &random_email(),
+            MailProvider::Microsoft,
+            "refresh-extra",
+        )
+        .await;
+
+        let listed = crate::email::account::load_account_summaries_for_user(&pool, user)
+            .await
+            .unwrap_or_else(|e| panic!("list accounts: {e}"));
+        let listed = serde_json::to_value(&listed).unwrap_or_else(|e| panic!("json: {e}"));
+        let flag = |id: i32| {
+            listed
+                .as_array()
+                .and_then(|rows| rows.iter().find(|r| r["id"] == id))
+                .map(|r| r["is_primary"] == true)
+        };
+        assert_eq!(flag(primary), Some(true));
+        assert_eq!(flag(extra), Some(false));
+
+        assert_eq!(
+            remove(&pool, user, &email, primary).await,
+            StatusCode::CONFLICT
+        );
+        assert!(exists(&pool, primary).await);
+        assert_eq!(remove(&pool, user, &email, extra).await, StatusCode::OK);
+        assert!(!exists(&pool, extra).await);
+
+        mock.verify().await;
+        clear_env();
+        delete_user(&pool, user).await;
+    }
 }
