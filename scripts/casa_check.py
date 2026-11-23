@@ -203,13 +203,96 @@ def in_scope(rel: str) -> bool:
             and not any(fnmatch.fnmatch(rel, g) for g in TEST_GLOBS))
 
 
+# Only an attribute that starts a line: `// #[cfg(test)]` or one inside a string
+# must not blank the code after it.
+CFG_TEST = re.compile(r"(?m)^[ \t]*#\[cfg\(\s*test\s*\)\]")
+
+
+def _skip_literal(text: str, i: int) -> int:
+    """If a string/char literal or comment starts at `i`, the index just past it, else `i`."""
+    n = len(text)
+    if text.startswith("//", i):
+        j = text.find("\n", i)
+        return n if j < 0 else j
+    if text.startswith("/*", i):
+        depth, j = 1, i + 2
+        while j < n and depth:
+            if text.startswith("/*", j):
+                depth, j = depth + 1, j + 2
+            elif text.startswith("*/", j):
+                depth, j = depth - 1, j + 2
+            else:
+                j += 1
+        return j
+    m = re.match(r'b?r(#*)"', text[i:i + 300])
+    if m and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+        end = text.find('"' + m.group(1), i + m.end())
+        return n if end < 0 else end + 1 + len(m.group(1))
+    if text[i] == '"' or text.startswith('b"', i):
+        j = i + (2 if text[i] == "b" else 1)
+        while j < n and text[j] != '"':
+            j += 2 if text[j] == "\\" else 1
+        return j + 1
+    if text[i] == "'":
+        m = re.match(r"'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\\'\n])'", text[i:i + 12])
+        if m:
+            return i + m.end()
+    return i
+
+
+def _item_end(text: str, start: int) -> int:
+    """End of the Rust item (or statement/expression) that begins at `start`: the
+    brace that closes its first `{` block, or the first `;` outside any braces,
+    skipping strings, chars and comments. Further attributes before it are part
+    of the item."""
+    i, n, depth = start, len(text), 0
+    while i < n:
+        j = _skip_literal(text, i)
+        if j != i:
+            i = j
+            continue
+        c = text[i]
+        if c == "#" and depth == 0 and text.startswith("[", i + 1):
+            # Another attribute stacked on the same item: skip the whole `#[...]`.
+            k, d = i + 1, 0
+            while k < n:
+                if text[k] == "[":
+                    d += 1
+                elif text[k] == "]":
+                    d -= 1
+                    if d == 0:
+                        break
+                k += 1
+            i = k + 1
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth <= 0:
+                return i + 1
+        elif c == ";" and depth == 0:
+            return i + 1
+        i += 1
+    return n
+
+
 def strip_rust_tests(text: str) -> str:
-    """Blank `#[cfg(test)]` modules (kept at file end by convention), keeping line count."""
-    m = re.search(r"(?m)^\s*#\[cfg\(test\)\]", text)
-    if not m:
-        return text
-    head, tail = text[: m.start()], text[m.start():]
-    return head + "\n" * tail.count("\n")
+    """Blank every item marked `#[cfg(test)]` (a `mod tests { ... }`, a test-only fn,
+    `use`, static or block), keeping line count so line numbers stay right.
+
+    Only the marked item is removed: production code after a mid-file
+    `#[cfg(test)]` helper is still scanned."""
+    out, pos = [], 0
+    for m in CFG_TEST.finditer(text):
+        if m.start() < pos:
+            continue  # inside an item already blanked
+        end = _item_end(text, m.end())
+        out.append(text[pos:m.start()])
+        out.append(re.sub(r"[^\n]", " ", text[m.start():end]))
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def matches_files(rule: Rule, rel: str) -> bool:

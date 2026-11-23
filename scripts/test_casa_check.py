@@ -101,6 +101,35 @@ class RuleSelfTest(unittest.TestCase):
         src = 'fn a() {}\n#[cfg(test)]\nmod tests { fn t() { dbg!(1); } }'
         self.assertNotIn("debug-artifacts", rules_hit("x.rs", src))
 
+    def test_code_after_a_mid_file_cfg_test_item_is_still_scanned(self):
+        bad = 'sqlx::query(&format!("SELECT * FROM t WHERE id = {id}"))'
+        for marked in (
+            "#[cfg(test)]\nfn helper() { let s = \"}\"; dbg!(s); }\n",       # fn with a brace in a string
+            "#[cfg(test)]\npub(crate) use helpers::x;\n",                    # use statement
+            "#[cfg(test)]\nstatic N: AtomicUsize =\n    AtomicUsize::new(0);\n",  # multi-line static
+            "#[cfg(test)]\n#[allow(dead_code)]\nfn h() -> char { '{' }\n",   # stacked attribute, char literal
+            "fn f() {\n    #[cfg(test)]\n    {\n        push(&row);\n    }\n    let a = 1;\n}\n",  # block in a fn
+        ):
+            with self.subTest(marked=marked):
+                src = marked + "pub async fn h() {\n    " + bad + ";\n}\n"
+                hits = cc.lint_text("x.rs", src)
+                self.assertIn("sql-string-building", {f.rule for f in hits})
+                self.assertNotIn("debug-artifacts", {f.rule for f in hits})
+                line = next(f.line for f in hits if f.rule == "sql-string-building")
+                self.assertEqual(src.split("\n")[line - 1].strip(), bad + ";")
+
+    def test_cfg_test_in_a_comment_or_string_hides_nothing(self):
+        bad = 'sqlx::query(&format!("SELECT * FROM t WHERE id = {id}"))'
+        for decoy in ("// #[cfg(test)]\n", "/* #[cfg(test)] */\n", 'let s = "#[cfg(test)]";\n'):
+            with self.subTest(decoy=decoy):
+                src = decoy + "pub async fn h() { " + bad + "; }\n"
+                self.assertIn("sql-string-building", rules_hit("x.rs", src))
+
+    def test_a_test_module_with_nested_braces_is_fully_ignored(self):
+        src = ('#[cfg(test)]\nmod tests {\n    fn a() { if x { dbg!(1); } }\n'
+               '    fn b() { let s = r#"{"#; dbg!(s); }\n}\n')
+        self.assertNotIn("debug-artifacts", rules_hit("x.rs", src))
+
     def test_comment_lines_are_skipped_but_secrets_in_them_are_not(self):
         self.assertNotIn("secret-in-url", rules_hit("x.rs", "//! logs `/ws/chat?token=[REDACTED]`"))
         self.assertIn("hardcoded-secret", rules_hit("x.rs", '// api_key = "sk_live_abcdefgh123"'))  # gitleaks:allow (fake sample)
