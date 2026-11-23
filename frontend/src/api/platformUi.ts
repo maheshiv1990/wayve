@@ -30,6 +30,23 @@ export const putOrgFont = (fontKey: string | null) =>
     { method: "PUT", body: JSON.stringify({ font_key: fontKey }) }
   );
 
+// The public (signed-out) pages' font and light/dark backgrounds. Platform
+// owner only. null = the built-in design; colors are #rrggbb.
+export type PublicSite = {
+  font_key: string | null;
+  bg_light: string | null;
+  bg_dark: string | null;
+};
+
+export const getPublicSite = () =>
+  apiFetchJson<PublicSite>("/api/platform/public-site");
+
+export const putPublicSite = (site: PublicSite) =>
+  apiFetchJson<PublicSite>("/api/platform/public-site", {
+    method: "PUT",
+    body: JSON.stringify(site),
+  });
+
 // Platform owner only.
 export const putPlatformFont = (fontKey: string | null) =>
   apiFetchJson<{ platform: string | null; resolved: string | null }>(

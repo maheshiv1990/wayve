@@ -66,11 +66,11 @@ export default function ThemeModePicker({ onPick }: { onPick?: () => void }) {
 
   const caption =
     OPTIONS.find((option) => option.mode === current)?.caption ??
-    "Using the custom theme below.";
+    "Using the color theme chosen below.";
 
   return (
     <>
-      <div className="mode-picker" role="radiogroup" aria-label="Color theme">
+      <div className="mode-picker" role="radiogroup" aria-label="Theme">
         {OPTIONS.map(({ mode, label }) => (
           <label
             key={mode}

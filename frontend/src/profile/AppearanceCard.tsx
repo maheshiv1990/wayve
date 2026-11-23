@@ -7,8 +7,8 @@ import { useCustomTheme } from "../theme/useCustomTheme";
 type ThemeMode = "system" | "light" | "dark" | "custom";
 
 // The Appearance entry on the General settings page (narrow screens, which
-// have no settings rail): one tap for Light or Dark, and Custom opens the full
-// theme editor to create or pick other themes.
+// have no settings rail): one tap for Light or Dark, and Custom opens the
+// Appearance page, whose theme dropdown holds the other themes.
 export default function AppearanceCard() {
   const navigate = useNavigate();
   const { choice, ui, setChoice, resetToDefault, resetUi } = useCustomTheme();

@@ -10,6 +10,21 @@ export type RuntimeConfig = {
   environment: string;
   // Platform-wide UI font key (set by the platform owner); null = app default.
   fontKey: string | null;
+  // The public (signed-out) pages' look, set on Settings › Public Pages.
+  publicSite: PublicSiteLook;
+};
+
+// Each field null = the built-in design. Colors are #rrggbb.
+export type PublicSiteLook = {
+  fontKey: string | null;
+  bgLight: string | null;
+  bgDark: string | null;
+};
+
+const EMPTY_PUBLIC_SITE: PublicSiteLook = {
+  fontKey: null,
+  bgLight: null,
+  bgDark: null,
 };
 
 const EMPTY: RuntimeConfig = {
@@ -18,7 +33,10 @@ const EMPTY: RuntimeConfig = {
   stripePublishableKey: null,
   environment: "unknown",
   fontKey: null,
+  publicSite: EMPTY_PUBLIC_SITE,
 };
+
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
 let cached: RuntimeConfig | null = null;
 
@@ -49,6 +67,11 @@ export async function loadRuntimeConfig(): Promise<RuntimeConfig> {
           data.ui && typeof data.ui.font_key === "string"
             ? data.ui.font_key
             : null,
+        publicSite: {
+          fontKey: str(data.ui?.public?.font_key),
+          bgLight: str(data.ui?.public?.bg_light),
+          bgDark: str(data.ui?.public?.bg_dark),
+        },
       };
       return cached;
     }

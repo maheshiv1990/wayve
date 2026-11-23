@@ -1,0 +1,39 @@
+/* Platform-owner overrides for the public pages (see publicSite.ts). Each rule
+   is gated on its <html> attribute, so an unset field keeps the built-in look.
+   The public roots are `.public-home` (landing + MarketingShell pages) and
+   `.login-page` (login, register, password and verification pages); the
+   public light/dark mode is `data-public-theme` on that root, absent = light.
+   The `html[...]` prefix outranks the page stylesheets' own root rules, so
+   these win however the lazy page CSS is ordered. */
+
+html[data-public-bg-light] .public-home:not([data-public-theme="dark"]),
+html[data-public-bg-light] .login-page:not([data-public-theme="dark"]) {
+  background: var(--public-bg-light);
+}
+
+html[data-public-bg-dark] .public-home[data-public-theme="dark"],
+html[data-public-bg-dark] .login-page[data-public-theme="dark"] {
+  background: var(--public-bg-dark);
+}
+
+/* The page stylesheets name a family on many individual elements, so the font
+   override has to reach every descendant. Code and the hero mock's
+   monospace readouts keep their monospace. */
+html[data-public-font] :is(.public-home, .login-page),
+html[data-public-font]
+  :is(.public-home, .login-page)
+  :not(
+    code,
+    code *,
+    pre,
+    pre *,
+    kbd,
+    samp,
+    .dev-code,
+    .dev-code *,
+    .hx-mock-repo-code-body,
+    .hx-mock-ticket-id,
+    .hx-mock-ws-ico
+  ) {
+  font-family: var(--public-font) !important;
+}

@@ -1,0 +1,138 @@
+.pps-intro {
+  margin: 0 0 4px;
+  color: var(--color-text-secondary, inherit);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.pps-preview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.pps-preview-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 120px;
+  padding: 18px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+}
+
+.pps-preview-pane strong {
+  font-size: 18px;
+}
+
+.pps-preview-pane--light {
+  color: #0f172a;
+}
+
+.pps-preview-pane--dark {
+  color: #e5e7eb;
+}
+
+.pps-preview-mode {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.pps-bg-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.pps-bg-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pps-bg-row input[type="color"] {
+  flex: none;
+  width: 40px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+
+.pps-bg-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.pps-bg-label {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.pps-bg-value {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.pps-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.pps-status {
+  flex: 1;
+  font-size: 13px;
+}
+
+.pps-status--error {
+  color: var(--color-danger-strong);
+}
+
+.pps-btn {
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  flex: none;
+}
+
+.pps-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pps-btn--ghost:hover:not(:disabled) {
+  background: var(--color-border);
+}
+
+.pps-btn--primary {
+  background: var(--color-primary-action);
+  color: #fff;
+  padding: 8px 20px;
+}
+
+.pps-btn--primary:hover:not(:disabled) {
+  background: var(--color-primary-action-hover);
+}
+
+@media (max-width: 560px) {
+  .pps-preview {
+    grid-template-columns: 1fr;
+  }
+}
