@@ -418,7 +418,9 @@ pub(crate) async fn login(
         user.email.clone(),
         user.account_type.clone(),
         user.password_valid_until,
-        rbac::login_session_mode(pool.get_ref(), user.id).await,
+        // Every sign-in starts in normal mode; admin mode needs the second
+        // factor (`/api/session/mode`, CASA 3.3.1).
+        wayve_security::jwt::SessionMode::Normal,
     );
 
     // Org members get their password-wrapped private key in the login response so
@@ -491,12 +493,18 @@ pub async fn logout(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
 #[derive(Deserialize)]
 pub struct SessionModeInput {
     pub mode: String,
+    /// TOTP or recovery code. Required to enter admin mode.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// Switch the caller's interactive session between `normal` and `admin`.
 ///
 /// Eligibility is checked against the true DB role, never the moded one: only an
-/// organization or platform owner may enter admin. Entering admin only lifts the
+/// organization or platform owner may enter admin, only from an interactive
+/// session (never an API key or embed token), and only with a valid second
+/// factor (`routes::mfa`, CASA 3.3.1). Sign-in always starts in normal mode, so
+/// this is the one way into the admin surfaces. Entering admin only lifts the
 /// downscope — real permissions are still computed from the DB per request, so this
 /// can never escalate beyond the caller's role. The new token comes back both as the
 /// auth cookie (surviving a hard refresh) and as JSON `token` for the Bearer header.
@@ -525,9 +533,38 @@ pub async fn switch_session_mode(
         }
     };
 
-    if target == SessionMode::Admin && !rbac::can_enter_admin(&true_ctx) {
-        return Ok(HttpResponse::Forbidden()
-            .json(serde_json::json!({ "message": "Not eligible for admin mode" })));
+    if target == SessionMode::Admin {
+        if !rbac::can_enter_admin(&true_ctx)
+            || crate::routes::mfa::interactive_claims(&req).is_none()
+        {
+            return Ok(HttpResponse::Forbidden()
+                .json(serde_json::json!({ "message": "Not eligible for admin mode" })));
+        }
+        let code = data.code.as_deref().map(str::trim).unwrap_or("");
+        let outcome = if code.is_empty() {
+            // Say whether to ask for a code or to enrol, without spending an attempt.
+            let enabled: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM user_totp \
+                 WHERE user_id = $1 AND enabled_at IS NOT NULL)",
+            )
+            .bind(user_id)
+            .fetch_one(pool.get_ref())
+            .await?;
+            if enabled {
+                return Ok(HttpResponse::Forbidden().json(serde_json::json!({
+                    "error": "mfa_required",
+                    "message": "Enter the code from your authenticator app."
+                })));
+            }
+            crate::routes::mfa::SecondFactor::NotEnrolled
+        } else {
+            crate::routes::mfa::check_second_factor(pool.get_ref(), user_id, code).await?
+        };
+        if let Some(refusal) = outcome.refusal() {
+            crate::routes::mfa::audit_failure(pool.get_ref(), &req, user_id, "admin_mode", outcome)
+                .await;
+            return Ok(refusal);
+        }
     }
 
     let user = sqlx::query_as::<_, User>(

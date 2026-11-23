@@ -27,6 +27,7 @@ import { hasPermission } from "../auth/permissions";
 import { cachedLoad } from "../api/cache";
 import { listMyTickets, type SupportTicket } from "../api/support";
 import NotificationSettings from "./NotificationSettings";
+import TwoFactorCard from "./TwoFactorCard";
 import SupportModal from "../support/SupportModal";
 import SupportTicketView from "../support/SupportTicketView";
 import { fmtDate, fmtShortDate } from "../utils/datetime";
@@ -442,6 +443,8 @@ export default function Settings({
 
         {showGeneral && (
           <>
+            <TwoFactorCard />
+
             {/* Narrow screens have no settings rail to reach it from. */}
             {narrow && user?.effective_role !== "guest" && (
               <section className="settings-card">

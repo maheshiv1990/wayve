@@ -10,3 +10,4 @@ pub mod oauth;
 pub mod password;
 pub mod rbac;
 pub mod sso;
+pub mod totp;

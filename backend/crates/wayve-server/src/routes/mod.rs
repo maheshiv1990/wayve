@@ -11,6 +11,7 @@ pub mod desktop_downloads;
 pub mod email;
 pub mod error_logs;
 pub mod health;
+pub mod mfa;
 pub mod mobile_installs;
 pub mod recovery;
 pub mod shared_inbox;
@@ -28,6 +29,7 @@ pub fn routes(cfg: &mut actix_web::web::ServiceConfig) {
     config::routes(cfg);
     auth::routes(cfg);
     auth_scheme::routes(cfg);
+    mfa::routes(cfg);
     user::routes(cfg);
     api_keys::routes(cfg);
     audit::routes(cfg);

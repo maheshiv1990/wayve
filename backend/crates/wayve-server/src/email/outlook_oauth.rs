@@ -362,7 +362,9 @@ async fn finalize_oauth_session(
             ctx.email.to_string(),
             account_type.clone(),
             None,
-            wayve_security::rbac::login_session_mode(pool, user_id).await,
+            // Every sign-in starts in normal mode; admin mode needs the second
+            // factor (`/api/session/mode`, CASA 3.3.1).
+            wayve_security::jwt::SessionMode::Normal,
         );
         let landing = if matches!(
             account_type.as_str(),

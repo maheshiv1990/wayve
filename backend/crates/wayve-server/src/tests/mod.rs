@@ -68,6 +68,7 @@ mod mailbox_share_test;
 mod mcp_test;
 mod meeting_alert_minutes_test;
 mod meeting_link_test;
+mod mfa_test;
 mod mobile_installs_test;
 mod mode_switch_test;
 mod notes_list_test;

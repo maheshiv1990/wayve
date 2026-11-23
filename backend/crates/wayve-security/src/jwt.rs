@@ -47,6 +47,10 @@ pub struct Claims {
     #[serde(default)]
     pub mode: SessionMode,
     pub exp: usize,
+    /// Issue time. Absent (0) on tokens minted before it was added, which
+    /// therefore never count as a recent sign-in (see `routes::mfa`).
+    #[serde(default)]
+    pub iat: usize,
 }
 
 pub fn create_jwt(user_id: i32, email: String) -> String {
@@ -67,7 +71,7 @@ pub fn create_jwt_for_account_with_max_exp(
     max_exp: Option<DateTime<Utc>>,
 ) -> String {
     // Always `Normal`. Sign-in paths and the session-mode switch choose a mode
-    // and call `create_jwt_with_mode` instead (see `rbac::login_session_mode`).
+    // and call `create_jwt_with_mode` instead.
     create_jwt_with_mode(user_id, email, account_type, max_exp, SessionMode::Normal)
 }
 
@@ -99,6 +103,7 @@ pub fn create_jwt_with_mode(
         account_type,
         mode,
         exp: expiration.timestamp() as usize,
+        iat: Utc::now().timestamp() as usize,
     };
 
     encode(

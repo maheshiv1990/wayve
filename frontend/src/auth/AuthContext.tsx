@@ -18,6 +18,8 @@ import {
 import RecoverySeedModal from "../recovery/RecoverySeedModal";
 import RecoverPromptModal from "../recovery/RecoverPromptModal";
 import CreatePasswordModal from "../recovery/CreatePasswordModal";
+import AdminMfaModal from "./AdminMfaModal";
+import { requestSessionMode } from "../api/mfa";
 import { getProfile } from "../api/profile";
 import { getMe, logout as logoutRequest, saveUserPublicKey } from "../api/Auth";
 import { apiFetch } from "../api/client";
@@ -745,38 +747,54 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  // The server mints a fresh token carrying the new mode; we swap the in-memory
-  // token and re-fetch /api/me so scope, permissions and mode all update. Throws
-  // if the server refuses, for example a non-owner requesting admin.
-  const switchMode = async (target: "normal" | "admin") => {
-    const res = await apiFetch("/api/session/mode", {
-      method: "POST",
-      preserve401: true,
-      body: JSON.stringify({ mode: target }),
-    });
-    if (!res.ok) {
-      throw new Error(`Failed to switch mode (${res.status})`);
-    }
-    const data = await res.json();
-    if (data?.token) setAuthToken(data.token);
+  // Admin mode needs the second factor (CASA 3.3.1). When the server asks for
+  // a code, or for the factor to be set up, this opens AdminMfaModal.
+  const [mfaPrompt, setMfaPrompt] = useState<null | "verify" | "enroll">(null);
+
+  const adoptToken = async (token?: string) => {
+    if (token) setAuthToken(token);
     await refresh();
   };
 
-  // Owners always work in admin mode — there is no switch any more. Sign-in
-  // already starts them there; this moves an older session still in normal
-  // mode across, once.
+  // The server mints a fresh token carrying the new mode; we swap the in-memory
+  // token and re-fetch /api/me so scope, permissions and mode all update. Throws
+  // if the server refuses, for example a non-owner requesting admin; when the
+  // refusal is a missing second factor it also opens the code prompt.
+  const switchMode = async (target: "normal" | "admin") => {
+    const result = await requestSessionMode(target);
+    if (result.ok) {
+      await adoptToken(result.token);
+      return;
+    }
+    if (target === "admin" && result.error === "mfa_required") {
+      setMfaPrompt("verify");
+    } else if (
+      target === "admin" &&
+      result.error === "mfa_enrollment_required"
+    ) {
+      setMfaPrompt("enroll");
+    }
+    throw new Error(result.message);
+  };
+
+  // Owners work in admin mode. Sign-in starts everyone in normal mode, so this
+  // asks once per sign-in for the second factor to move an owner across.
   const autoAdminTried = useRef(false);
   useEffect(() => {
+    if (!user) {
+      autoAdminTried.current = false;
+      return;
+    }
     if (
       autoAdminTried.current ||
-      !user?.can_switch_admin ||
+      !user.can_switch_admin ||
       user.mode === "admin"
     ) {
       return;
     }
     autoAdminTried.current = true;
     switchMode("admin").catch(() => {
-      // Server refused (no longer eligible): stay in normal mode.
+      // Refused, or waiting on the code prompt: stay in normal mode for now.
     });
   });
 
@@ -799,6 +817,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           userId={user.id}
           email={user.email}
           onDone={() => setOfferPassword(false)}
+        />
+      )}
+      {mfaPrompt && user && !pendingMnemonic && !needsRecovery && (
+        <AdminMfaModal
+          start={mfaPrompt}
+          enterAdmin
+          onFinish={(token) => {
+            setMfaPrompt(null);
+            void adoptToken(token);
+          }}
+          onCancel={() => setMfaPrompt(null)}
+          onSignInAgain={() => {
+            setMfaPrompt(null);
+            logout();
+          }}
         />
       )}
       {needsRecovery && user && (

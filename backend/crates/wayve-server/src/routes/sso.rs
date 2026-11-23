@@ -538,7 +538,9 @@ pub async fn auth_sso_callback(
         email.clone(),
         account_type.clone(),
         None,
-        rbac::login_session_mode(pool.get_ref(), user_id).await,
+        // Every sign-in starts in normal mode; admin mode needs the second
+        // factor (`/api/session/mode`, CASA 3.3.1).
+        wayve_security::jwt::SessionMode::Normal,
     );
     let cookie = auth_cookie(token.clone());
 

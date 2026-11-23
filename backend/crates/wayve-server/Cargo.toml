@@ -38,6 +38,8 @@ aes-gcm.workspace = true
 hmac.workspace = true
 hkdf.workspace = true
 sha2.workspace = true
+# SVG QR code for TOTP enrolment (routes/mfa.rs); no default features, no deps.
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 pbkdf2.workspace = true
 rand.workspace = true
 uuid.workspace = true
