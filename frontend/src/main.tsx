@@ -14,12 +14,24 @@ import { loadRuntimeConfig, runtimeConfig } from "./config/runtimeConfig";
 import { applyPlatformFont, cachedFontKey } from "./theme/platformFonts";
 import { applyTextSize, getTextSize } from "./theme/textSize";
 import { applyRuntimeClass } from "./utils/desktop";
+import { bootPreloadPath, preloadRoute } from "./routes/routePreload";
+import { startBootMe } from "./auth/bootMe";
+import { sessionHomePath } from "./auth/token";
 
 installDevLog();
 installErrorReporter();
 // Tags <html> with is-desktop/is-web (+ data-platform) so stylesheets can fork
 // between the Electron shell and the browser in pure CSS.
 applyRuntimeClass();
+
+// Start downloading the current page's code now, so it arrives while the
+// runtime config and the /api/me session check below are in flight rather than
+// after them. A signed-in reload of / or /login preloads the home page it is
+// about to be redirected to instead.
+preloadRoute(bootPreloadPath(window.location.pathname, sessionHomePath()));
+// And send the /api/me session check alongside /api/config instead of after it;
+// AuthProvider picks up the response.
+startBootMe();
 
 // Runtime config (API/WS base + platform font) must resolve before the first
 // render so the first request uses the right origin and the app paints without

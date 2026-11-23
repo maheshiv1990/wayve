@@ -33,7 +33,10 @@ function appShell(): Plugin {
       return () => {
         server.middlewares.use((req, res, next) => {
           const original = req.originalUrl ?? req.url ?? "/";
-          if (req.url !== "/index.html" || servesCrawlerPage(original)) {
+          if (
+            req.url !== "/index.html" ||
+            servesCrawlerPage(original, req.headers.cookie)
+          ) {
             return next();
           }
           const source = fs.readFileSync(
