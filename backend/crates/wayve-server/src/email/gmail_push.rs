@@ -140,9 +140,11 @@ pub async fn gmail_push_endpoint(
     query: web::Query<PushQuery>,
     body: web::Bytes,
 ) -> impl Responder {
-    if let Some(secret) = crate::config::gmail_push_secret()
-        && query.token.as_deref() != Some(secret.as_str())
-    {
+    let Some(secret) = crate::config::gmail_push_secret() else {
+        warn!(target: "worker", "gmail push rejected: GMAIL_PUSH_SECRET unconfigured");
+        return HttpResponse::ServiceUnavailable().finish();
+    };
+    if query.token.as_deref() != Some(secret.as_str()) {
         warn!(target: "worker", "gmail push rejected: bad/missing token");
         return HttpResponse::Unauthorized().finish();
     }

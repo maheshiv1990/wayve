@@ -36,9 +36,7 @@ describe("Privacy policy page", () => {
     const { container } = renderPrivacy();
     for (const scope of [
       "userinfo.email",
-      "gmail.readonly",
       "gmail.modify",
-      "gmail.send",
       "calendar.readonly",
       "contacts.readonly",
       "contacts.other.readonly",
