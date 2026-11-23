@@ -465,9 +465,9 @@ async fn dns_txt_contains(domain: &str, expected: &str) -> bool {
     })
 }
 
-/// True only if the org holds a verified claim on exactly this domain. Not
-/// currently enforced at member creation; retained for the domain pages.
-#[allow(dead_code)]
+/// True only if the org holds a verified claim on exactly this domain. Gates SSO
+/// (`routes::sso`): an org's IdP is trusted only for a domain it has proven.
+/// Not currently enforced at member creation.
 pub async fn is_domain_verified_for_org(pool: &PgPool, org_id: i32, domain: &str) -> bool {
     let normalized = domain.trim().to_lowercase();
     sqlx::query_scalar::<_, bool>(

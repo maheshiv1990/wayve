@@ -427,8 +427,9 @@ async fn installation_account(
 /// it bounces back to Settings → Repositories with `#github_app=connected` or
 /// `#github_app_error=<reason>`.
 #[get("/github/oauth/app/setup")]
-#[instrument(target = "http", skip(pool, query))]
+#[instrument(target = "http", skip(req, pool, query))]
 pub async fn github_app_setup(
+    req: HttpRequest,
     pool: web::Data<PgPool>,
     query: web::Query<SetupQuery>,
 ) -> impl Responder {
@@ -472,6 +473,13 @@ pub async fn github_app_setup(
     else {
         return fail("invalid_state");
     };
+    // The browser finishing the consent must be signed in as the user who
+    // started it, or a forwarded consent link would bind someone else's
+    // account to the starter.
+    if !wayve_security::oauth::callback_session_is(&req, user_id) {
+        warn!(target: "auth", user_id, "github app callback refused: finishing browser is not the starting user");
+        return fail("session_mismatch");
+    }
     let Some(installation_id) = query
         .installation_id
         .as_deref()

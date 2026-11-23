@@ -147,15 +147,20 @@ struct EmailListView: View {
     }
 
     /// Opens the provider's sign-in in iOS's sign-in sheet. The server ends
-    /// it at the app's callback, which closes the sheet; then the mailboxes
-    /// reload so the new one shows, or the server's refusal is shown.
+    /// it at the app's callback, which closes the sheet with a pending grant;
+    /// the app confirms it as the signed-in account, then the mailboxes reload
+    /// so the new one shows, or the server's refusal is shown.
     private func connect(_ provider: MailProvider) {
         Task {
             do {
                 let url = try await store.connectURL(for: provider)
                 let callback = try await webAuthentication.authenticate(
                     using: url, callbackURLScheme: MailboxConnect.callbackScheme)
-                connectError = MailboxConnect.errorMessage(from: callback)
+                if let message = MailboxConnect.errorMessage(from: callback) {
+                    connectError = message
+                } else if let grant = MailboxConnect.pendingGrant(from: callback) {
+                    try await store.confirmPendingMailbox(grant)
+                }
             } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
                 // Closed before finishing: nothing to report.
             } catch {

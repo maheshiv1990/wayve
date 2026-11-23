@@ -353,7 +353,7 @@ export default function Settings({
       // An organization on its free tier has no subscription row; its plan
       // lives on the org billing record. Best effort — without it the card
       // falls back to a generic "Free".
-      if (sub.owner_type === "organization" && !sub.subscription) {
+      if (sub?.owner_type === "organization" && !sub.subscription) {
         try {
           const org = await getOrganizationBilling();
           setOrgPlanCode(org.plan_code);

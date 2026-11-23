@@ -27,7 +27,9 @@ function hashOutcome(): { connected: boolean; error: string | null } {
         ? "Figma access was declined."
         : reason === "not_configured"
           ? "Figma OAuth isn't configured on this server."
-          : `Could not connect Figma (${reason}).`,
+          : reason === "session_mismatch"
+            ? "Figma was approved in a browser that isn't signed in to the Hadal account that started the connect. Sign in here and connect again."
+            : `Could not connect Figma (${reason}).`,
   };
 }
 

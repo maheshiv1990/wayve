@@ -298,7 +298,7 @@ mod tests {
         // Someone else's installation id is refused, and the state is spent.
         let foreign = get(
             format!("/github/oauth/app/setup?installation_id={foreign_installation}&setup_action=install&state={state}&code=good-code"),
-            None,
+            Some(owner_auth.clone()),
         )
         .await;
         assert!(
@@ -308,7 +308,7 @@ mod tests {
         );
         let replay = get(
             format!("/github/oauth/app/setup?installation_id={installation_id}&setup_action=install&state={state}&code=good-code"),
-            None,
+            Some(owner_auth.clone()),
         )
         .await;
         assert!(
@@ -327,7 +327,7 @@ mod tests {
         .unwrap_or_else(|e| panic!("state: {e}"));
         let not_owner = get(
             format!("/github/oauth/app/setup?installation_id={installation_id}&setup_action=install&state={member_state}&code=good-code"),
-            None,
+            Some(member_auth.clone()),
         )
         .await;
         assert!(
@@ -335,6 +335,28 @@ mod tests {
             "{}",
             location(&not_owner)
         );
+
+        // The owner's state finished in a browser that isn't signed in as the
+        // owner (a forwarded install link) is refused.
+        for auth in [None, Some(member_auth.clone())] {
+            let state = wayve_security::oauth::create_oauth_state(
+                Some(owner),
+                &format!("github_app_install:{org}"),
+                &pool,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("state: {e}"));
+            let forwarded = get(
+                format!("/github/oauth/app/setup?installation_id={installation_id}&setup_action=install&state={state}&code=good-code"),
+                auth,
+            )
+            .await;
+            assert!(
+                location(&forwarded).ends_with("#github_app_error=session_mismatch"),
+                "{}",
+                location(&forwarded)
+            );
+        }
 
         // The owner's install of their own installation connects.
         let state = wayve_security::oauth::create_oauth_state(
@@ -346,7 +368,7 @@ mod tests {
         .unwrap_or_else(|e| panic!("state: {e}"));
         let connected = get(
             format!("/github/oauth/app/setup?installation_id={installation_id}&setup_action=install&state={state}&code=good-code"),
-            None,
+            Some(owner_auth.clone()),
         )
         .await;
         assert_eq!(
@@ -379,7 +401,7 @@ mod tests {
         .unwrap_or_else(|e| panic!("state: {e}"));
         let taken = get(
             format!("/github/oauth/app/setup?installation_id={installation_id}&setup_action=install&state={other_state}&code=good-code"),
-            None,
+            Some(other_auth.clone()),
         )
         .await;
         assert!(

@@ -1,29 +1,13 @@
 #!/usr/bin/env bash
-# Pre-commit gate. Mirrors the Rust checks in .github/workflows/smoke.yml
-# (cargo fmt --check + cargo clippy -D warnings) so formatting/lint failures —
-# including the clippy.toml bans on Option::unwrap / Result::expect — are caught
-# locally instead of after push. Runs ONLY when backend Rust files are staged.
+# CASA gate on every commit (docs/security/casa.md): deterministic checks on
+# what the staged change adds (CASA rules, rustfmt + clippy -D warnings when
+# Rust is staged, tsc + ESLint when frontend is staged, gitleaks), then a
+# Claude review of the staged diff.
 #
-# Enable once per clone:  git config core.hooksPath .githooks
-# Bypass in a pinch:      git commit --no-verify
+# Enable once per clone:  scripts/install-hooks.sh
+# Skip only the Claude review (e.g. offline):  CASA_SKIP_CLAUDE_REVIEW=1 git commit ...
 set -euo pipefail
-
-if ! git diff --cached --name-only --diff-filter=ACM | grep -qE '^backend/.*\.rs$'; then
-  exit 0 # no backend Rust staged — nothing to check
-fi
-
-echo "pre-commit › cargo fmt --check"
-if ! (cd backend && cargo fmt --check); then
-  echo "✗ rustfmt: run 'just fmt' (or 'cargo fmt') to fix, then re-commit." >&2
-  exit 1
-fi
-
-echo "pre-commit › cargo clippy -D warnings"
-# Matches smoke.yml: production lib/bin only (NOT --all-targets, which would also
-# lint test code that uses direct unwrap/expect).
-if ! (cd backend && cargo clippy -- -D warnings); then
-  echo "✗ clippy failed — fix the warnings above, then re-commit." >&2
-  exit 1
-fi
-
-echo "pre-commit ✓ Rust checks passed"
+[[ -n "${CASA_IN_REVIEW:-}" ]] && exit 0
+ROOT="$(git rev-parse --show-toplevel)"
+"$ROOT/scripts/verify.sh" quick --staged
+"$ROOT/scripts/claude-review.sh"

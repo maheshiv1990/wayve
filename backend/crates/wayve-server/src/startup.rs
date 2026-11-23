@@ -602,6 +602,20 @@ pub async fn ensure_email_schema(pool: &PgPool) {
         )",
         "CREATE INDEX IF NOT EXISTS idx_org_sso_configs_domain \
          ON org_sso_configs(allowed_domain)",
+        // Mirrors init.sql: mailbox grants parked until their owner confirms.
+        "CREATE TABLE IF NOT EXISTS pending_mailbox_grants (
+            id_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            provider TEXT NOT NULL,
+            email TEXT NOT NULL,
+            access_token_iv TEXT NOT NULL,
+            access_token_encrypted TEXT NOT NULL,
+            refresh_token_iv TEXT,
+            refresh_token_encrypted TEXT,
+            expires_in BIGINT NOT NULL,
+            expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '10 minutes'),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
         // Only a verified row lets an org mint `*@domain` member addresses, and
         // `verified` is set by the server after the DNS TXT check, never by the client.
         "CREATE TABLE IF NOT EXISTS organization_domains (

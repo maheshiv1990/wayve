@@ -5,7 +5,8 @@ import { type EmailAccount } from "../emails/types";
 
 /**
  * Gmail connect, using the same per-user OAuth flow as the emails page: the
- * backend callback attaches the mailbox and returns to `/emails#connected=true`.
+ * backend callback parks the grant and returns to `/emails#pending_mailbox=…`,
+ * where the signed-in user confirms it (PendingMailboxConfirm).
  * Disconnect and rename live on the emails surface, so this panel only connects.
  *
  * `/api/accounts` doesn't expose the provider, so "connected" here just means the

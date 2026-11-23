@@ -18,7 +18,7 @@ use crate::prelude::*;
 use actix_web::{HttpRequest, HttpResponse, Responder, get, post, web};
 use serde_json::Value;
 use sqlx::Row;
-use tracing::{error, info, instrument};
+use tracing::{error, info, instrument, warn};
 use wayve_security::encryption::encrypt;
 use wayve_security::jwt::get_user_id_from_request;
 use wayve_security::oauth::{consume_state, create_oauth_state};
@@ -131,8 +131,9 @@ pub struct CallbackQuery {
 /// Root-mounted and public: Slack redirects here with the auth code, and the app
 /// bounces back to Integrations with `#connected=true` or `#slack_error=…`.
 #[get("/slack/oauth/callback")]
-#[instrument(target = "http", skip(pool, query))]
+#[instrument(target = "http", skip(req, pool, query))]
 pub async fn slack_oauth_callback(
+    req: HttpRequest,
     pool: web::Data<PgPool>,
     query: web::Query<CallbackQuery>,
 ) -> impl Responder {
@@ -167,6 +168,13 @@ pub async fn slack_oauth_callback(
     let Some(user_id) = oauth_state.user_id else {
         return err_redirect("invalid_state");
     };
+    // The browser finishing the consent must be signed in as the user who
+    // started it, or a forwarded consent link would bind someone else's
+    // account to the starter.
+    if !wayve_security::oauth::callback_session_is(&req, user_id) {
+        warn!(target: "auth", user_id, "slack callback refused: finishing browser is not the starting user");
+        return err_redirect("session_mismatch");
+    }
     // Re-checked on the way back in: entitlement can lapse between the redirect
     // out and the redirect home.
     let org_id = match enterprise_org(pool.get_ref(), user_id).await {

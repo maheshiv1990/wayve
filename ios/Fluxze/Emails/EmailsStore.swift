@@ -249,6 +249,12 @@ final class EmailsStore: ObservableObject {
         return url
     }
 
+    /// Attaches the mailbox the provider just authorized. The server checks
+    /// that this signed-in account is the one that started the connect.
+    func confirmPendingMailbox(_ grant: String) async throws {
+        let _: Ignored = try await api.post(MailboxConnect.confirmPath(for: grant), body: [String: String]())
+    }
+
     /// Creates a label in one Gmail mailbox (`POST /api/emails/labels`) and
     /// adds it to the menu.
     func createLabel(named name: String, in accountID: Int) async throws -> MailLabel {

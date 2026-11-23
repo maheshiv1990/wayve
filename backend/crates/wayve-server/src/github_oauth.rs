@@ -108,8 +108,9 @@ pub struct CallbackQuery {
 /// Root-mounted and public: GitHub redirects here with the auth code, and the app
 /// bounces back with `#connected=true` or `#github_error=…`.
 #[get("/github/oauth/callback")]
-#[instrument(target = "http", skip(pool, query))]
+#[instrument(target = "http", skip(req, pool, query))]
 pub async fn github_oauth_callback(
+    req: HttpRequest,
     pool: web::Data<PgPool>,
     query: web::Query<CallbackQuery>,
 ) -> impl Responder {
@@ -144,6 +145,13 @@ pub async fn github_oauth_callback(
     let Some(user_id) = oauth_state.user_id else {
         return err_redirect("invalid_state");
     };
+    // The browser finishing the consent must be signed in as the user who
+    // started it, or a forwarded consent link would bind someone else's
+    // account to the starter.
+    if !wayve_security::oauth::callback_session_is(&req, user_id) {
+        warn!(target: "auth", user_id, "github callback refused: finishing browser is not the starting user");
+        return err_redirect("session_mismatch");
+    }
 
     let redirect_uri = github_redirect_uri();
     let token_resp = match HTTP_CLIENT
