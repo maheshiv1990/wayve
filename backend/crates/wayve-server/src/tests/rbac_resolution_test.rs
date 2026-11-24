@@ -126,9 +126,11 @@ mod tests {
     }
 
     #[actix_web::test]
-    async fn organization_admin_account_without_role_defaults_to_owner() {
-        // An `organization_admin` with no membership row yet must still resolve
-        // to Owner, or a brand-new org would have no admin until a backfill ran.
+    async fn organization_admin_account_without_role_fails_closed_to_guest() {
+        // CASA 3.1.3: an `organization_admin` with no membership row used to
+        // resolve to Owner, so a missing record was the most privileged state.
+        // Every path that creates an org admin writes the owner row in the same
+        // request, so a row-less one is broken data and gets the least privilege.
         let pool = test_pool().await;
         let org_id = insert_org(&pool, &format!("RBAC OrgAdmin {}", random_email())).await;
         let user_id = insert_local_user(&pool, &random_email(), "password123").await;
@@ -136,11 +138,37 @@ mod tests {
 
         let ctx = resolve_role_context(&pool, user_id).await.unwrap();
         assert_eq!(ctx.scope, Scope::Organization);
+        assert_eq!(ctx.role, Role::Guest);
+        assert!(!ctx.has(Permission::OrgDelete));
+        assert!(!ctx.has(Permission::MembersManage));
+
+        // With its row, the same account is the owner.
+        set_org_role(&pool, org_id, user_id, "owner").await;
+        wayve_security::rbac::invalidate_role_context(user_id).await;
+        let ctx = resolve_role_context(&pool, user_id).await.unwrap();
         assert_eq!(ctx.role, Role::Owner);
-        assert!(ctx.has(Permission::OrgDelete));
 
         cleanup_user(&pool, user_id).await;
         cleanup_org(&pool, org_id).await;
+    }
+
+    #[actix_web::test]
+    async fn platform_admin_account_without_role_fails_closed_to_guest() {
+        let pool = test_pool().await;
+        let user_id = insert_local_user(&pool, &random_email(), "password123").await;
+        sqlx::query("UPDATE users SET account_type = 'platform_admin' WHERE id = $1")
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let ctx = resolve_role_context(&pool, user_id).await.unwrap();
+        assert_eq!(ctx.scope, Scope::Platform);
+        assert_eq!(ctx.role, Role::Guest);
+        assert!(!ctx.has(Permission::MembersManage));
+        assert!(!ctx.has(Permission::RolesManage));
+
+        cleanup_user(&pool, user_id).await;
     }
 
     #[actix_web::test]

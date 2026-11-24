@@ -35,6 +35,16 @@ mod tests {
         .execute(pool)
         .await
         .unwrap_or_else(|e| panic!("attach org: {e}"));
+        // Every real org-founding path writes the owner row with the account;
+        // without it the account fails closed to Guest (CASA 3.1.3).
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'owner')",
+        )
+        .bind(org_id)
+        .bind(user_id)
+        .execute(pool)
+        .await
+        .unwrap_or_else(|e| panic!("owner row: {e}"));
 
         let plan_id: i32 = sqlx::query_scalar("SELECT id FROM plans WHERE code = 'enterprise'")
             .fetch_one(pool)
