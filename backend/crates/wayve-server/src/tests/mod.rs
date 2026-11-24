@@ -88,6 +88,7 @@ mod rbac_permissions_golden_test;
 mod rbac_resolution_test;
 mod reactions_test;
 mod recover_mnemonic_timing_test;
+mod recovery_reauth_test;
 mod redis_pubsub_perf_test;
 mod repo_access_test;
 mod rls_chat_test;
