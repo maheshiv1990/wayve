@@ -389,10 +389,14 @@ mod tests {
 #[derive(Deserialize)]
 pub struct SidebarQuery {
     pub account_id: Option<i32>,
+    /// `false` skips the folder badges (one COUNT per folder, run in turn),
+    /// for clients that only show the Labels tree, such as the iPhone app.
+    pub counts: Option<bool>,
 }
 
 /// `GET /api/emails/sidebar`: badge counts for the folder menu and the Labels
-/// tree, for every readable mailbox or the one in `account_id`.
+/// tree, for every readable mailbox or the one in `account_id`. With
+/// `counts=false`, `counts` comes back empty and only the labels are read.
 #[get("/emails/sidebar")]
 #[tracing::instrument(target = "http", skip(req, pool, query))]
 pub async fn get_sidebar(
@@ -402,8 +406,11 @@ pub async fn get_sidebar(
 ) -> AppResult {
     let user_id =
         wayve_security::jwt::get_user_id_from_request(&req).ok_or(AppError::Unauthorized)?;
-    let counts =
-        crate::email::repo::sidebar_counts(pool.get_ref(), user_id, query.account_id).await?;
+    let counts = if query.counts == Some(false) {
+        Vec::new()
+    } else {
+        crate::email::repo::sidebar_counts(pool.get_ref(), user_id, query.account_id).await?
+    };
     let labels = sidebar_labels(pool.get_ref(), user_id, query.account_id).await?;
     let counts: serde_json::Map<String, Value> = counts
         .into_iter()

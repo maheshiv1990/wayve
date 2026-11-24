@@ -64,6 +64,7 @@
 		E1213DB9BA911F5AB1F426E7 /* FluxzeCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F4E368C5A7B23425891B961 /* FluxzeCrypto.swift */; };
 		E2ABF554072C9C0BBC3C8159 /* TasksStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B45F54C30DE426ACAF23DF0F /* TasksStore.swift */; };
 		E911E0106C8DB267FF0FCF7B /* NotifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AD170E09136A4D1059B7AC9 /* NotifierTests.swift */; };
+		4D597BBF055644A1A0F67761 /* EmailLoadingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50730E73869ED849EB1A5B7A /* EmailLoadingTests.swift */; };
 		EE5A5A0FDDC1BE2D24E9A87D /* EmailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF10773F318C79C658229FD2 /* EmailTests.swift */; };
 		EEEF7AB9609C4CD348714A13 /* ReviewsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B80ADB774D24E0CAA205C1C /* ReviewsView.swift */; };
 		EEF07746F012F2489091DF70 /* NewLabelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55A137460DFFA70FE657997C /* NewLabelView.swift */; };
@@ -137,6 +138,7 @@
 		B36CDFCECD5AB5474EB52F92 /* UnlockKeyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnlockKeyView.swift; sourceTree = "<group>"; };
 		B45F54C30DE426ACAF23DF0F /* TasksStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksStore.swift; sourceTree = "<group>"; };
 		B971D2516468DCCC5C85754C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		50730E73869ED849EB1A5B7A /* EmailLoadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailLoadingTests.swift; sourceTree = "<group>"; };
 		BF10773F318C79C658229FD2 /* EmailTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailTests.swift; sourceTree = "<group>"; };
 		C07F702FD5E0C9CE6C26C64C /* DockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockTests.swift; sourceTree = "<group>"; };
 		C5CDB34F920D4252DC05E8FD /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
@@ -236,6 +238,7 @@
 				0DABFAFBE6D291D082B4E4C1 /* CryptoVectors.swift */,
 				C07F702FD5E0C9CE6C26C64C /* DockTests.swift */,
 				5213878C2E83209B514FF266 /* DriveTests.swift */,
+				50730E73869ED849EB1A5B7A /* EmailLoadingTests.swift */,
 				BF10773F318C79C658229FD2 /* EmailTests.swift */,
 				6C2097708C2E965AFD9D852D /* FluxzeCryptoTests.swift */,
 				F07EA18E18021F2ED048F028 /* InstallReporterTests.swift */,
@@ -459,6 +462,7 @@
 				DEC178D609D05DE5F5EA753D /* CryptoVectors.swift in Sources */,
 				82269CE9F27EA8A40303D737 /* DockTests.swift in Sources */,
 				B874492DBAC8FB0027C55D94 /* DriveTests.swift in Sources */,
+				4D597BBF055644A1A0F67761 /* EmailLoadingTests.swift in Sources */,
 				EE5A5A0FDDC1BE2D24E9A87D /* EmailTests.swift in Sources */,
 				25E71325152301036EB15441 /* FluxzeCryptoTests.swift in Sources */,
 				414811EA3005AD65BC1BB791 /* InstallReporterTests.swift in Sources */,
