@@ -10,7 +10,7 @@ use crate::prelude::*;
 use actix_web::{HttpRequest, HttpResponse, delete, get, put, web};
 use base64::Engine as _;
 use chrono::{DateTime, Utc};
-use tracing::{error, instrument, warn};
+use tracing::{error, info, instrument, warn};
 use wayve_security::encryption;
 use wayve_security::jwt::get_user_id_from_request;
 
@@ -24,6 +24,52 @@ pub struct PutWrappedKeyInput {
     #[serde(rename = "pub")]
     pub public: String,
     pub ct: String,
+    /// Proof of the current credential, required only to REPLACE an envelope
+    /// that is already on file (see `put_wrapped_key`).
+    #[serde(default)]
+    pub current_password: Option<String>,
+    #[serde(default)]
+    pub current_auth_key: Option<String>,
+}
+
+/// Body of `DELETE /me/wrapped-key`: proof of the current credential.
+#[derive(Deserialize, Default)]
+pub struct CurrentCredentialInput {
+    #[serde(default)]
+    pub current_password: Option<String>,
+    #[serde(default)]
+    pub current_auth_key: Option<String>,
+}
+
+/// Whoever controls the recovery envelope can reset the password through the
+/// unauthenticated `POST /auth/recover-with-mnemonic`. So once an envelope is on
+/// file, replacing or removing it needs the current credential, not just a
+/// session: otherwise a stolen session (or API key) becomes a permanent
+/// takeover that also destroys the owner's real phrase (CASA 2.4.1).
+async fn require_current_credential(
+    pool: &PgPool,
+    user_id: i32,
+    current_password: Option<&str>,
+    current_auth_key: Option<&str>,
+) -> std::result::Result<Option<HttpResponse>, AppError> {
+    use super::auth_scheme::{CurrentCredential, verify_current_credential};
+    match verify_current_credential(pool, user_id, current_password, current_auth_key).await? {
+        CurrentCredential::Verified => Ok(None),
+        CurrentCredential::Rejected => {
+            warn!(target: "auth", user_id, "recovery key change refused: current credential missing or wrong");
+            Ok(Some(HttpResponse::Unauthorized().json(serde_json::json!({
+                "code": "reauth_required",
+                "message": "Enter your current password to change your recovery key."
+            }))))
+        }
+        CurrentCredential::NoPassword => {
+            warn!(target: "auth", user_id, "recovery key change refused: account has no password to re-check");
+            Ok(Some(HttpResponse::Forbidden().json(serde_json::json!({
+                "code": "reauth_unavailable",
+                "message": "This account's recovery key can't be replaced. Contact support."
+            }))))
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -95,17 +141,41 @@ pub async fn put_wrapped_key(
             .json(serde_json::json!({ "message": "Unsupported envelope version" })));
     }
 
+    // First envelope: the normal signup / first-device path, needs only the
+    // session. Insert-only, so a concurrent request can't slip a replacement
+    // past the credential check below.
+    let created = sqlx::query(
+        "INSERT INTO user_wrapped_keys (user_id, v, iv, pub_key, ct, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, NOW()) \
+         ON CONFLICT (user_id) DO NOTHING",
+    )
+    .bind(user_id)
+    .bind(body.v)
+    .bind(&body.iv)
+    .bind(&body.public)
+    .bind(&body.ct)
+    .execute(pool.get_ref())
+    .await?
+    .rows_affected();
+    if created == 1 {
+        return Ok(HttpResponse::NoContent().finish());
+    }
+
+    // Replacing an envelope that is already on file.
+    if let Some(refusal) = require_current_credential(
+        pool.get_ref(),
+        user_id,
+        body.current_password.as_deref(),
+        body.current_auth_key.as_deref(),
+    )
+    .await?
+    {
+        return Ok(refusal);
+    }
     sqlx::query(
-        r#"
-        INSERT INTO user_wrapped_keys (user_id, v, iv, pub_key, ct, updated_at)
-        VALUES ($1, $2, $3, $4, $5, NOW())
-        ON CONFLICT (user_id) DO UPDATE SET
-          v = EXCLUDED.v,
-          iv = EXCLUDED.iv,
-          pub_key = EXCLUDED.pub_key,
-          ct = EXCLUDED.ct,
-          updated_at = NOW()
-        "#,
+        "UPDATE user_wrapped_keys \
+            SET v = $2, iv = $3, pub_key = $4, ct = $5, updated_at = NOW() \
+          WHERE user_id = $1",
     )
     .bind(user_id)
     .bind(body.v)
@@ -114,6 +184,7 @@ pub async fn put_wrapped_key(
     .bind(&body.ct)
     .execute(pool.get_ref())
     .await?;
+    info!(target: "auth", user_id, "recovery envelope replaced after re-authentication");
 
     Ok(HttpResponse::NoContent().finish())
 }
@@ -185,9 +256,24 @@ pub async fn delete_login_wrap(req: HttpRequest, pool: web::Data<PgPool>) -> App
 }
 
 #[delete("/me/wrapped-key")]
-#[instrument(target = "auth", skip(req, pool))]
-pub async fn delete_wrapped_key(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
+#[instrument(target = "auth", skip(req, pool, body))]
+pub async fn delete_wrapped_key(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    body: Option<web::Json<CurrentCredentialInput>>,
+) -> AppResult {
     let user_id = get_user_id_from_request(&req).ok_or(AppError::Unauthorized)?;
+    let body = body.map(web::Json::into_inner).unwrap_or_default();
+    if let Some(refusal) = require_current_credential(
+        pool.get_ref(),
+        user_id,
+        body.current_password.as_deref(),
+        body.current_auth_key.as_deref(),
+    )
+    .await?
+    {
+        return Ok(refusal);
+    }
     sqlx::query("DELETE FROM user_wrapped_keys WHERE user_id = $1")
         .bind(user_id)
         .execute(pool.get_ref())
