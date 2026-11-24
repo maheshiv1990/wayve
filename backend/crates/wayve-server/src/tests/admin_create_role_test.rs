@@ -226,6 +226,82 @@ mod tests {
         assert!(!exists(&pool, &new_email).await);
     }
 
+    /// A founder (`organization_admin`) opens a NEW org and owns it. Naming an
+    /// existing org used to upsert onto it, making the new account that org's
+    /// owner.
+    #[actix_web::test]
+    #[serial_test::serial]
+    async fn a_founder_cannot_take_over_an_existing_organization() {
+        let pool = test_pool().await;
+        let (admin_id, admin_email) = platform_staff(&pool, "admin").await;
+        let taken = format!("casa-taken-{}", uuid::Uuid::new_v4().simple());
+        let victim_org: i32 = sqlx::query_scalar(
+            "INSERT INTO organizations (name, slug) VALUES ($1, $1) RETURNING id",
+        )
+        .bind(&taken)
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|e| panic!("org: {e}"));
+
+        let app = actix_test::init_service(
+            App::new()
+                .app_data(web::Data::new(pool.clone()))
+                .service(admin_create_user),
+        )
+        .await;
+        let founder = |email: String, org: String| {
+            actix_test::TestRequest::post()
+                .uri("/admin/users")
+                .insert_header((
+                    "Authorization",
+                    format!("Bearer {}", jwt_for(admin_id, &admin_email)),
+                ))
+                .set_json(serde_json::json!({
+                    "email": email,
+                    "password": "password-1234",
+                    "account_type": "organization_admin",
+                    "organization_name": org,
+                    "verification_code": "123456",
+                }))
+                .to_request()
+        };
+
+        let new_email = random_email();
+        seed_code(&pool, admin_id, &new_email).await;
+        let status = actix_test::call_service(&app, founder(new_email.clone(), taken.clone()))
+            .await
+            .status();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(!exists(&pool, &new_email).await);
+        let owners: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM organization_members WHERE organization_id = $1",
+        )
+        .bind(victim_org)
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|e| panic!("count: {e}"));
+        assert_eq!(owners, 0, "the existing org must gain no member");
+
+        // A new name still founds a new org, owned by the new account.
+        let new_email = random_email();
+        seed_code(&pool, admin_id, &new_email).await;
+        let fresh = format!("casa-fresh-{}", uuid::Uuid::new_v4().simple());
+        let resp = actix_test::call_service(&app, founder(new_email.clone(), fresh.clone())).await;
+        assert!(resp.status().is_success(), "{}", resp.status());
+        let role: Option<String> = sqlx::query_scalar(
+            "SELECT om.role FROM organization_members om \
+               JOIN organizations o ON o.id = om.organization_id \
+               JOIN users u ON u.id = om.user_id \
+              WHERE o.name = $1 AND u.email = $2",
+        )
+        .bind(&fresh)
+        .bind(&new_email)
+        .fetch_optional(&pool)
+        .await
+        .unwrap_or_else(|e| panic!("role: {e}"));
+        assert_eq!(role.as_deref(), Some("owner"));
+    }
+
     #[actix_web::test]
     #[serial_test::serial]
     async fn an_org_admin_cannot_create_an_org_owner() {

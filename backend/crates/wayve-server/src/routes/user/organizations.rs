@@ -1448,20 +1448,29 @@ pub async fn admin_create_user(
                 .json(serde_json::json!({ "message": "Organization name is required for organization admin accounts" })));
         };
 
+        // A founder opens a NEW organization and becomes its owner. The name used
+        // to upsert (`ON CONFLICT (name) DO UPDATE ... RETURNING id`), which
+        // handed back an EXISTING org's id, so this made the new account owner
+        // of someone else's organization (CASA 3.1.2). A taken name is a 409.
         match sqlx::query(
             r#"
             INSERT INTO organizations (name, slug)
             VALUES ($1, lower(regexp_replace($1, '[^a-zA-Z0-9]+', '', 'g')))
-            ON CONFLICT (name) DO UPDATE
-                SET slug = COALESCE(organizations.slug, EXCLUDED.slug)
+            ON CONFLICT (name) DO NOTHING
             RETURNING id
             "#,
         )
         .bind(organization_name)
-        .fetch_one(pool.get_ref())
+        .fetch_optional(pool.get_ref())
         .await
         {
-            Ok(row) => Some(row.get("id")),
+            Ok(Some(row)) => Some(row.get("id")),
+            Ok(None) => {
+                warn!(target: "auth", actor = ctx.user_id, "admin create refused: organization name already exists");
+                return Ok(HttpResponse::Conflict().json(serde_json::json!({
+                    "message": "An organization with that name already exists. Add the person to it as a member instead."
+                })));
+            }
             Err(e) => {
                 if e.to_string().contains("duplicate key") {
                     return Ok(HttpResponse::Conflict().json(serde_json::json!({
