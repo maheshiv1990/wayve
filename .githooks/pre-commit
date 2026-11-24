@@ -7,7 +7,8 @@
 # Enable once per clone:  scripts/install-hooks.sh
 # Skip only the Claude review (e.g. offline):  CASA_SKIP_CLAUDE_REVIEW=1 git commit ...
 set -euo pipefail
-[[ -n "${CASA_IN_REVIEW:-}" ]] && exit 0
+# CASA_IN_REVIEW is deliberately NOT honoured here: it silences only the
+# Claude-side hooks inside the nested review, and must not be a quiet bypass.
 ROOT="$(git rev-parse --show-toplevel)"
 "$ROOT/scripts/verify.sh" quick --staged
 "$ROOT/scripts/claude-review.sh"

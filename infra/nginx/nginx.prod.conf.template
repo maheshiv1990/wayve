@@ -22,9 +22,11 @@ http {
     # single IP, an office of ~50 people behind one connection, not for the
     # total user count. An empty key is not counted.
     #
-    # WATCH-ONLY: the `*_dry_run on` lines below only log would-be blocks
-    # ("limiting requests, dry run" / "limiting connections, dry run" in
-    # `docker logs`). Delete them to start blocking.
+    # ENFORCED (CASA 1.1.1): over-limit requests get a 429. To watch instead of
+    # block while retuning, add `limit_req_dry_run on;` / `limit_conn_dry_run
+    # on;` back in the location, which logs "limiting requests, dry run".
+    # Keyed on $uri, which nginx has already percent-decoded and normalized, so
+    # an encoded spelling such as /api/%6Cogin lands in the same bucket.
     map "$request_method:$uri" $auth_limit_key {
         default "";
         ~^POST:/api/(login|auth/prelogin|register|register-business|forgot-password|reset-password|auth/recover-with-mnemonic|verify-email|resend-verification)$ $binary_remote_addr;
@@ -118,7 +120,6 @@ http {
         location /api/ {
             limit_req zone=auth burst=20 nodelay;
             limit_req zone=api burst=100 nodelay;
-            limit_req_dry_run on;
             proxy_pass http://backend:8080;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
@@ -229,7 +230,6 @@ http {
         location /ws/ {
             # Open chat/call sockets per IP: 1-3 per person, so ~50 people fit.
             limit_conn ws_conn 100;
-            limit_conn_dry_run on;
             proxy_pass http://backend:8080/ws/;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;

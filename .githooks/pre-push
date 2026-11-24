@@ -2,7 +2,7 @@
 # Full CASA gate before code leaves the machine: the pushed commits' added code,
 # dependency audits when a lockfile changed, related vitest, gitleaks history.
 set -euo pipefail
-[[ -n "${CASA_IN_REVIEW:-}" ]] && exit 0
+# CASA_IN_REVIEW is deliberately NOT honoured here (see pre-commit).
 ROOT="$(git rev-parse --show-toplevel)"
 zero=0000000000000000000000000000000000000000
 status=0

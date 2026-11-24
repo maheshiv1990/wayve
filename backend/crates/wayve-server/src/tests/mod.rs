@@ -3,6 +3,7 @@
 // contracts. Tests that touch the database need a Postgres reachable via
 // TEST_DATABASE_URL or DATABASE_URL (see test_support::test_pool). CI provides
 // one; locally, run `psql "$DATABASE_URL" -f infra/postgres/init.sql` first.
+mod admin_create_role_test;
 mod admin_create_verification_test;
 mod ai_config_test;
 mod ai_email_assist_test;
@@ -88,6 +89,7 @@ mod rbac_permissions_golden_test;
 mod rbac_resolution_test;
 mod reactions_test;
 mod recover_mnemonic_timing_test;
+mod recovery_reauth_test;
 mod redis_pubsub_perf_test;
 mod repo_access_test;
 mod rls_chat_test;

@@ -27,6 +27,19 @@ struct LimitRule {
 }
 
 fn auth_limit_rule(method: &str, path: &str) -> Option<LimitRule> {
+    // Endpoints that check the CURRENT password of a signed-in user. Without a
+    // limit, a stolen session could guess the password here instead of at
+    // /api/login (CASA 1.1.1). A real user gets it right in a try or two.
+    if matches!(
+        (method, path),
+        ("PUT" | "DELETE", "/api/me/wrapped-key") | ("POST", "/api/profile/password")
+    ) {
+        return Some(LimitRule {
+            max_requests: 10,
+            window_secs: 900,
+        });
+    }
+
     if method != "POST" {
         return None;
     }
@@ -76,7 +89,15 @@ fn auth_limit_rule(method: &str, path: &str) -> Option<LimitRule> {
 fn client_key(req: &ServiceRequest) -> String {
     let ip = crate::client_ip::client_ip(req.request()).unwrap_or_else(|| "unknown".to_string());
 
-    format!("rl:{}:{}:{}", req.method(), req.path(), ip)
+    format!("rl:{}:{}:{}", req.method(), routed_path(req), ip)
+}
+
+/// The path the router will match, not the raw request path. Actix routes on the
+/// percent-decoded ("requoted") path, so `/api/%6Cogin` reaches the login
+/// handler; matching the raw `req.path()` let any encoded spelling skip the
+/// limit entirely (CASA 1.1.1).
+fn routed_path(req: &ServiceRequest) -> &str {
+    req.match_info().as_str()
 }
 
 impl<S, B> Transform<S, ServiceRequest> for RateLimitMiddleware
@@ -115,7 +136,7 @@ where
     }
 
     fn call(&self, req: ServiceRequest) -> Self::Future {
-        let Some(rule) = auth_limit_rule(req.method().as_str(), req.path()) else {
+        let Some(rule) = auth_limit_rule(req.method().as_str(), routed_path(&req)) else {
             let srv = self.service.clone();
             return Box::pin(async move {
                 srv.call(req).await.map(ServiceResponse::map_into_left_body)
@@ -256,6 +277,18 @@ mod tests {
             .unwrap_or_else(|| panic!("recover-with-mnemonic must be limited"));
         assert_eq!((recover.max_requests, recover.window_secs), (5, 900));
         assert!(auth_limit_rule("POST", "/api/files/upload").is_none());
+        // Re-authentication endpoints check the current password, so they are
+        // limited like login; reading the envelope is not.
+        for (method, path) in [
+            ("PUT", "/api/me/wrapped-key"),
+            ("DELETE", "/api/me/wrapped-key"),
+            ("POST", "/api/profile/password"),
+        ] {
+            let rule = auth_limit_rule(method, path)
+                .unwrap_or_else(|| panic!("{method} {path} must be limited"));
+            assert_eq!((rule.max_requests, rule.window_secs), (10, 900));
+        }
+        assert!(auth_limit_rule("GET", "/api/me/wrapped-key").is_none());
     }
 
     /// A documentation-range client that no other test or run shares a bucket
@@ -312,6 +345,41 @@ mod tests {
             "{register:?}"
         );
         assert_eq!(register[5], StatusCode::TOO_MANY_REQUESTS, "{register:?}");
+    }
+
+    /// Percent-encoding a letter of the path still reaches the login handler
+    /// (actix routes on the decoded path), so it must not dodge the limit, and
+    /// every spelling must share the one bucket (CASA 1.1.1).
+    #[actix_web::test]
+    async fn an_encoded_path_is_still_limited_in_the_same_bucket() {
+        let app = actix_test::init_service(
+            App::new()
+                .app_data(web::Data::new(None::<Cache>))
+                .wrap(RateLimitMiddleware)
+                .route("/api/login", web::post().to(HttpResponse::Ok)),
+        )
+        .await;
+
+        let peer = fresh_peer();
+        let mut got = Vec::new();
+        for i in 0..12 {
+            // Alternate spellings so a per-spelling bucket would never fill.
+            let uri = match i % 3 {
+                0 => "/api/%6Cogin",
+                1 => "/api/l%6Fgin",
+                _ => "/%61pi/login",
+            };
+            let req = actix_test::TestRequest::post()
+                .uri(uri)
+                .peer_addr(peer)
+                .to_request();
+            got.push(actix_test::call_service(&app, req).await.status());
+        }
+        // The encoded spellings do route to the handler (that is the bypass)...
+        assert!(got[..10].iter().all(|s| *s == StatusCode::OK), "{got:?}");
+        // ...and are limited together like plain /api/login.
+        assert_eq!(got[10], StatusCode::TOO_MANY_REQUESTS, "{got:?}");
+        assert_eq!(got[11], StatusCode::TOO_MANY_REQUESTS, "{got:?}");
     }
 
     /// The two email-sending signup routes allow 5 per 10 minutes, each in its

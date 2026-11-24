@@ -177,7 +177,17 @@ pub fn required_scope(method: &str, path: &str) -> Option<&'static str> {
             }
         }
         "ai" | "aichat" => "ai:use",
-        "me" | "users" => "profile:read",
+        // Key material and the recovery envelope (whoever controls it can reset
+        // the password) are never reachable with an API key, whatever its scope.
+        "me" if is_key_material_path(rest) => return None,
+        "me" | "users" => {
+            if is_read {
+                "profile:read"
+            } else {
+                // Writes and DELETE /api/me (account deletion) are not "read".
+                "admin"
+            }
+        }
         "profile" => {
             if is_read {
                 "profile:read"
@@ -195,6 +205,17 @@ pub fn required_scope(method: &str, path: &str) -> Option<&'static str> {
         _ => return None,
     };
     Some(scope)
+}
+
+/// `me/wrapped-key`, `me/basic-key`, `me/login-wrap` (any sub-path), given the
+/// path after `/api/`.
+fn is_key_material_path(rest: &str) -> bool {
+    let mut parts = rest.split('/');
+    parts.next(); // "me"
+    matches!(
+        parts.next(),
+        Some("wrapped-key" | "basic-key" | "login-wrap")
+    )
 }
 
 /// Resolved API-key identity, injected into request extensions by the
@@ -533,7 +554,20 @@ mod tests {
         );
         assert_eq!(required_scope("GET", "/api/emails"), Some("email:read"));
         assert_eq!(required_scope("GET", "/api/me"), Some("profile:read"));
-        assert_eq!(required_scope("PUT", "/api/me/theme"), Some("profile:read"));
+        // A read scope never authorizes a write (CASA 3.1.2): writes to /api/me
+        // need the management scope, like /api/profile writes.
+        assert_eq!(required_scope("PUT", "/api/me/theme"), Some("admin"));
+        assert_eq!(required_scope("DELETE", "/api/me"), Some("admin"));
+        // The recovery envelope and key material are never reachable by key.
+        for (method, path) in [
+            ("GET", "/api/me/wrapped-key"),
+            ("PUT", "/api/me/wrapped-key"),
+            ("DELETE", "/api/me/wrapped-key"),
+            ("GET", "/api/me/basic-key"),
+            ("PUT", "/api/me/login-wrap"),
+        ] {
+            assert_eq!(required_scope(method, path), None, "{method} {path}");
+        }
         assert_eq!(
             required_scope("POST", "/api/profile/password"),
             Some("admin")

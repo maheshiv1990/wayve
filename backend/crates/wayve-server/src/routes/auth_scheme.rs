@@ -97,6 +97,56 @@ pub(crate) async fn store_credential(
     }
 }
 
+/// Outcome of re-checking the signed-in user's current credential before a
+/// sensitive change (CASA 2.4.1).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CurrentCredential {
+    /// The proof matches the stored credential.
+    Verified,
+    /// A proof was missing or wrong.
+    Rejected,
+    /// The account has no password (Google / SSO only), so nothing can prove it.
+    NoPassword,
+}
+
+/// Re-check the current credential the same way login does for the account's
+/// scheme: the browser-derived `auth_key` for scheme 2, the raw password for
+/// scheme 1. Fails closed: a missing user or a hash error counts as rejected.
+pub(crate) async fn verify_current_credential(
+    pool: &PgPool,
+    user_id: i32,
+    current_password: Option<&str>,
+    current_auth_key: Option<&str>,
+) -> std::result::Result<CurrentCredential, AppError> {
+    let row = sqlx::query("SELECT password, auth_scheme FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?;
+    let Some(row) = row else {
+        return Ok(CurrentCredential::Rejected);
+    };
+    let Some(stored) = row.try_get::<Option<String>, _>("password")? else {
+        return Ok(CurrentCredential::NoPassword);
+    };
+    let scheme: i16 = row.try_get("auth_scheme").unwrap_or(SCHEME_LEGACY);
+    let proof = if scheme == SCHEME_AUTH_KEY {
+        current_auth_key
+    } else {
+        current_password
+    };
+    let Some(proof) = proof.filter(|p| !p.is_empty()) else {
+        return Ok(CurrentCredential::Rejected);
+    };
+    if wayve_security::password::verify_password(proof, &stored)
+        .await
+        .unwrap_or(false)
+    {
+        Ok(CurrentCredential::Verified)
+    } else {
+        Ok(CurrentCredential::Rejected)
+    }
+}
+
 /// Write a new credential onto an existing user.
 pub(crate) async fn set_user_credential<'e, E>(
     executor: E,

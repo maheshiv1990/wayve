@@ -16,6 +16,9 @@ way that adds a violation.
                                        ESLint errors added to changed frontend files
   casa_check.py changed --staged|--worktree|--range A..B
                                        print the changed paths (used by verify.sh)
+  casa_check.py required --staged|--worktree|--range A..B
+                                       controls that must ALWAYS exist (cookie flags, 24h JWT,
+                                       TLS 1.2+, nginx headers, middleware, CORS, RLS, AES-GCM)
   casa_check.py audit [BASE]           cargo-audit advisories the Cargo.lock change adds vs BASE
   casa_check.py list-rules             every rule and the CASA rows it enforces
 
@@ -57,7 +60,11 @@ MOBILE = ["*.swift", "*.kt"]
 CONF = ["*.conf", "*.template"]
 ALL = ["*"]
 # Hosts that are only ever reached inside the docker network or on a dev box.
-LOCAL_HOSTS = r"localhost\b|127\.0\.0\.1\b|0\.0\.0\.0\b|\[::1\]|www\.w3\.org/|(backend|frontend|postgres|redis|mailpit|nginx|db)\b"
+# The host must END there: `http://backend.evil.example` is not local.
+LOCAL_HOSTS = (r"(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|backend|frontend|postgres|redis|mailpit|nginx|db)"
+               r"(?=[:/'\"`\s)>\]}]|$)|www\.w3\.org/")
+# Query parameters that carry a credential.
+SECRET_PARAM = r"(access_token|id_token|refresh_token|token|jwt|password|passwd|api_?key|session(_?id)?|secret)"
 
 
 @dataclass
@@ -76,7 +83,10 @@ RULES: list[Rule] = [
     Rule("sql-string-building", ["5.1.8"], RS,
          r"\b(query|query_as|query_scalar|query_with|raw_sql)\s*(::<[^>]*>)?\s*\(\s*&?\s*(format!|concat!)"
          r"|(?i:format!\s*\(\s*\"[^\"]*\b(select|insert\s+into|update|delete\s+from|where|order\s+by)\b)"
-         r"|(?i:\"[^\"]*\b(select|insert\s+into|update|delete\s+from|where)\b[^\"]*\"\s*(\.to_(owned|string)\(\))?\s*\+)",
+         r"|(?i:\"[^\"]*\b(select|insert\s+into|update|delete\s+from|where)\b[^\"]*\"\s*(\.to_(owned|string)\(\))?\s*\+)"
+         # Appending a formatted SQL fragment, or pushing one into a QueryBuilder.
+         r"|(?i:push_str\(\s*&\s*format!\(\s*\"[^\"]*\b(and|or|where|order\s+by|group\s+by|limit|offset|set|values|from|join|in)\b)"
+         r"|\b(qb|query_builder|sql_builder|builder)\.push\(\s*&?\s*format!",
          "SQL must be static text with .bind() parameters; never format!/concatenate SQL (incl. ORDER BY, table names)."),
     Rule("shell-command", ["5.1.9"], RS + WEB,
          r"Command::new\(\s*\"(sh|bash|zsh|cmd|powershell)\"|\.arg\(\s*\"-c\"\s*\)|child_process|\bexecSync\b",
@@ -90,20 +100,25 @@ RULES: list[Rule] = [
          r"(?i)(header::(ORIGIN|REFERER)|headers\(\)\.get\(\s*\"(origin|referer)\")",
          "Never authorize a request because of its Origin or Referer."),
     Rule("sensitive-logging", ["6.5.1"], RS,
-         r"\b(trace|debug|info|warn|error|event)!\s*\((?:(?!\);).)*?\b(?i:password|passwd|secret|token|jwt|api_?key|authorization|cookie|reset_code|refresh_token|access_token|database_url)\b\s*(=|%|\?|,|\))",
+         r"\b(trace|debug|info|warn|error|event)!\s*\((?:(?!\);).)*?"
+         r"(\b(?i:password|passwd|secret|token|jwt|api_?key|authorization|cookie|reset_code|refresh_token|access_token|database_url"
+         r"|body|plaintext|mnemonic|recovery_phrase|otp|verification_code)\b\s*(=|%|\?|,|\))"
+         r"|\.headers\(\)|\bcookies?\(\))",
          "Never log passwords, JWTs, API keys, OAuth tokens, reset codes or bodies (log an id or a hash).",
          multiline=True),
     Rule("sensitive-logging-js", ["6.5.1"], WEB,
          r"console\.\w+\([^)]*\b(?i:password|token|secret|authorization|cookie|privateKey)\b",
          "Never log credentials, tokens or keys from the frontend."),
     Rule("weak-crypto", ["4.1.3"], RS + WEB,
-         r"\b(md5|md_5|sha1|sha_1|Md5|Sha1|des|rc4|Rc4|Ecb|ecb)::|createHash\(\s*['\"](md5|sha1)['\"]|['\"]SHA-1['\"]",
+         r"\b(md5|md_5|sha1|sha_1|Md5|Sha1|des|rc4|Rc4|Ecb|ecb)::|\b(Sha1|Md5|Aes128Gcm|Aes128)\b"
+         r"|SHA1_FOR_LEGACY_USE_ONLY|createHash\(\s*['\"](md5|sha1)['\"]|['\"]SHA-1['\"]"
+         r"|modulusLength\s*:\s*(512|768|1024|1536)\b|RsaPrivateKey::new\([^)]*,\s*(512|768|1024|1536)\s*\)",
          "Weak hash/cipher; use SHA-256+, AES-256-GCM, HKDF-SHA512, RSA >= 2048."),
     Rule("weak-crypto-deps", ["4.1.3"], ["Cargo.toml", "package.json"],
          r"(?m)^\s*\"?(md5|md-5|sha1|sha-1|des|rc4|rust-crypto|crypto-js|md5-js)\"?\s*[=:]",
          "Weak crypto crate/package as a direct dependency."),
     Rule("insecure-randomness", ["1.3.3", "4.1.3"], RS + WEB,
-         r"\b(SmallRng|seed_from_u64|StdRng::seed|Math\.random)\b",
+         r"\b(SmallRng|seed_from_u64|StdRng::seed|Math\.random|fastrand::|oorandom::|nanorand::|rand_pcg::|rand_xorshift::|Pcg32|Pcg64|XorShiftRng)",
          "Use a CSPRNG (rand::rngs::OsRng / crypto.getRandomValues) for anything security relevant."),
     Rule("dynamic-code", ["5.1.3"], WEB,
          r"\beval\s*\(|new\s+Function\s*\(|set(Timeout|Interval)\s*\(\s*['\"`]",
@@ -114,10 +129,19 @@ RULES: list[Rule] = [
     Rule("tabnabbing", ["5.1.7"], WEB, None,
          "target=\"_blank\" requires rel=\"noopener noreferrer\".", custom="tabnabbing"),
     Rule("browser-storage", ["6.6.1"], WEB,
-         r"\b(localStorage|sessionStorage)\.setItem\b|\bindexedDB\.open\b|document\.cookie\s*=",
+         r"\b(localStorage|sessionStorage)\.setItem\b|\bindexedDB\.open\b|document\.cookie\s*=(?!=)"
+         r"|\b(localStorage|sessionStorage)\s*\[[^\]]+\]\s*=(?!=)"
+         r"|\b(localStorage|sessionStorage)\.(?!getItem|setItem|removeItem|clear|key|length)\w+\s*=(?!=)"
+         r"|\bopenDB\s*\(",
          "New browser-storage key: if it holds user data it must be removed in the logout path (frontend/src/auth/)."),
     Rule("secret-in-url", ["2.1.1"], RS + WEB + MOBILE,
-         r"(?i)[?&](access_token|id_token|refresh_token|token|jwt|password|passwd|api_?key|session(_?id)?|secret)=",
+         rf"(?i)[?&]{SECRET_PARAM}="
+         # The same parameter added by a URL builder instead of a literal.
+         rf"|\.query\(\s*&\s*\[[^\]]*\(\s*\"{SECRET_PARAM}\""
+         rf"|searchParams\.(set|append)\(\s*['\"`]{SECRET_PARAM}['\"`]"
+         rf"|URLSearchParams\(\s*\{{[^}}]*\b{SECRET_PARAM}\s*[:,}}]"
+         rf"|URLQueryItem\(\s*name:\s*\"{SECRET_PARAM}\""
+         rf"|appendQueryParameter\(\s*\"{SECRET_PARAM}\"",
          "Credentials/tokens never travel in URLs; use the rwayve_auth cookie, a header or the body."),
     Rule("oauth-implicit-flow", ["3.2.1"], RS + WEB + MOBILE,
          r"(?i)(response_type['\"]?\s*[=:,]\s*\(?\s*['\"]?(token|id_token)\b|grant_type['\"]?\s*[=:,]\s*\(?\s*['\"]?password\b)",
@@ -135,13 +159,19 @@ RULES: list[Rule] = [
          r"(?i)insert\s+into\s+(public\.)?(users|platform_members|organization_members|api_keys)\b",
          "Schema files must not seed accounts or keys (default credentials)."),
     Rule("cors-wildcard", ["3.1.5"], RS + CONF,
-         r"(allow_any_origin|send_wildcard|Access-Control-Allow-Origin\"?\s+\"?\*)",
+         r"(allow_any_origin|send_wildcard|Cors::permissive\(\)|allowed_origin_fn\s*\(|Access-Control-Allow-Origin\"?\s+\"?(\*|\$http_origin))",
          "Wildcard CORS is forbidden; keep the single FRONTEND_URL origin."),
     Rule("hardcoded-secret", ["6.7.1", "1.2.1"], ALL,
          r"(?i)\b(secret|password|passwd|api_?key|client_secret|private_key|access_token|aes_key|jwt_secret)\s*[:=]\s*[\"'][^\"'\s$]{8,}[\"']"
          r"|postgres(ql)?://[^:\s/@]+:(?![^@\s\"']*\$)[^@\s\"']+@"
-         r"|unwrap_or(_else)?\([^)]*\"[^\"]{12,}\"\)\s*;?\s*//?.*(?i:secret|key)",
-         "Hardcoded secret or default secret value; load it from the server-only env."),
+         # Rust `const JWT_SECRET: &str = "...";` / `static API_KEY: &'static str = "...";`
+         r"|(?i:\b(const|static)\s+\w*(secret|password|passwd|api_?key|private_key|token|aes_key)\w*\s*:\s*&\s*('static\s+)?str\s*=\s*\"[^\"]{8,}\")",
+         "Hardcoded secret; load it from the server-only env."),
+    Rule("secret-default-value", ["6.7.1", "3.1.3"], RS,
+         r"\b(env|dotenvy|dotenv)::var\(\s*\"[A-Z0-9_]*(SECRET|KEY|TOKEN|PASSWORD|PASSWD|SALT|PRIVATE)[A-Z0-9_]*\"\s*\)\s*"
+         r"(\.ok\(\)\s*)?\.(unwrap_or|unwrap_or_else|unwrap_or_default)\s*\(",
+         "A missing secret must disable the feature (fail closed), never fall back to a default value.",
+         multiline=True),
     Rule("debug-artifacts", ["6.2.1"], RS + WEB + ["vite.config.ts"],
          r"\b(dbg|println|eprintln)!|\bdebugger\b|sourcemap\s*:\s*true",
          "No debug output or source maps in shipped code; use tracing/log with a target."),
@@ -159,17 +189,30 @@ RULES: list[Rule] = [
          custom="cookie_flags"),
     Rule("env-file-committed", ["6.7.1"], [], None,
          ".env files with secrets must never be committed (only *.example).", custom="env_tracked"),
+    Rule("control-removed", ["3.1.1", "3.1.3", "3.1.4", "4.1.1"], [], None,
+         "A security control was removed (auth/permission/state/RLS gate call, or an nginx header/limit/TLS line)",
+         custom="removed"),
 ]
 RULE_IDS = {r.id for r in RULES}
 ALLOW_RE = re.compile(r"casa-allow:\s*([\w-]+)\s*--\s*(.{15,})")
 ACCESS_FIELDS = re.compile(
     r"^\s*(pub(\([^)]*\))?\s+)?(user_id|owner_id|role|roles|organization_id|org_id|account_type|is_admin|is_owner|permissions|scope)\s*:")
-# A redirect target built from one of these is a fixed origin, not request input.
-SAFE_TARGET = re.compile(r"(?i)landing|frontend|FRONTEND_URL|APP_CALLBACK|^\s*\"/")
+ACCESS_RENAME = re.compile(
+    r"#\[serde\([^)]*\b(rename|alias)\s*=\s*\"(user_?id|userId|owner_?id|ownerId|role|roles|org_?id|orgId|organization_?id"
+    r"|organizationId|account_?type|accountType|is_?admin|isAdmin|permissions|scope)\"")
+# Identifiers a redirect target may be built from: the configured origin and
+# fixed landing paths. Anything else interpolated into the URL is request input
+# until a casa-allow comment says otherwise.
+SAFE_REDIRECT_IDENTS = {"frontend", "frontend_url", "FRONTEND_URL", "frontend_for_errors",
+                        "APP_CALLBACK", "landing_path"}
+SAFE_REDIRECT_CALL = re.compile(r"^(crate::)?([\w]+::)*(\w*_landing|frontend_url)\s*\(")
 RUST_REDIRECT = re.compile(
     r"(\bLOCATION\b|\"[Ll]ocation\")\s*,\s*(?P<v>(?:(?!\)\)).){0,240})|\b(web::Redirect|Redirect::to)\s*\((?P<w>[^;]{0,240})", re.S)
 JS_REDIRECT = re.compile(
-    r"\blocation\.(assign|replace)\s*\(|\b(window|document)\.location(\.href)?\s*=(?!=)|\blocation\.href\s*=(?!=)|\bwindow\.open\s*\(")
+    r"\blocation\.(assign|replace)\s*\(|\b(window|document)\.location(\.href)?\s*=(?!=)|\blocation\.href\s*=(?!=)|\bwindow\.open\s*\("
+    # A router navigation whose target comes from the URL (?next=, ?redirect=, ...).
+    r"|\b(navigate|redirect)\s*\([^)]*\b(searchParams|params\.get|location\.(search|hash)|query\.get"
+    r"|next|redirect(To|_to|Url|_url)?|returnTo|return_to|continueTo)\b")
 # Comment lines can't redirect, log or query anything; secrets in them still count.
 COMMENT = re.compile(r"^\s*(//|/\*|\*|--|#(?!\[|!\[))")
 COMMENT_OK_RULES = {"hardcoded-secret", "env-file-committed"}
@@ -203,13 +246,142 @@ def in_scope(rel: str) -> bool:
             and not any(fnmatch.fnmatch(rel, g) for g in TEST_GLOBS))
 
 
+# Only an attribute that starts a line: `// #[cfg(test)]` or one inside a string
+# must not blank the code after it.
+CFG_TEST = re.compile(r"(?m)^[ \t]*#\[cfg\(\s*test\s*\)\]")
+
+
+def _skip_literal(text: str, i: int) -> int:
+    """If a string/char literal or comment starts at `i`, the index just past it, else `i`."""
+    n = len(text)
+    if text.startswith("//", i):
+        j = text.find("\n", i)
+        return n if j < 0 else j
+    if text.startswith("/*", i):
+        depth, j = 1, i + 2
+        while j < n and depth:
+            if text.startswith("/*", j):
+                depth, j = depth + 1, j + 2
+            elif text.startswith("*/", j):
+                depth, j = depth - 1, j + 2
+            else:
+                j += 1
+        return j
+    m = re.match(r'b?r(#*)"', text[i:i + 300])
+    if m and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+        end = text.find('"' + m.group(1), i + m.end())
+        return n if end < 0 else end + 1 + len(m.group(1))
+    if text[i] == '"' or text.startswith('b"', i):
+        j = i + (2 if text[i] == "b" else 1)
+        while j < n and text[j] != '"':
+            j += 2 if text[j] == "\\" else 1
+        return j + 1
+    if text[i] == "'":
+        m = re.match(r"'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\\'\n])'", text[i:i + 12])
+        if m:
+            return i + m.end()
+    return i
+
+
+def _item_end(text: str, start: int) -> int:
+    """End of the Rust item (or statement/expression) that begins at `start`: the
+    brace that closes its first `{` block, or the first `;` outside any braces,
+    skipping strings, chars and comments. Further attributes before it are part
+    of the item."""
+    i, n, depth = start, len(text), 0
+    while i < n:
+        j = _skip_literal(text, i)
+        if j != i:
+            i = j
+            continue
+        c = text[i]
+        if c == "#" and depth == 0 and text.startswith("[", i + 1):
+            # Another attribute stacked on the same item: skip the whole `#[...]`.
+            k, d = i + 1, 0
+            while k < n:
+                if text[k] == "[":
+                    d += 1
+                elif text[k] == "]":
+                    d -= 1
+                    if d == 0:
+                        break
+                k += 1
+            i = k + 1
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth <= 0:
+                return i + 1
+        elif c == ";" and depth == 0:
+            return i + 1
+        i += 1
+    return n
+
+
 def strip_rust_tests(text: str) -> str:
-    """Blank `#[cfg(test)]` modules (kept at file end by convention), keeping line count."""
-    m = re.search(r"(?m)^\s*#\[cfg\(test\)\]", text)
+    """Blank every item marked `#[cfg(test)]` (a `mod tests { ... }`, a test-only fn,
+    `use`, static or block), keeping line count so line numbers stay right.
+
+    Only the marked item is removed: production code after a mid-file
+    `#[cfg(test)]` helper is still scanned."""
+    out, pos = [], 0
+    for m in CFG_TEST.finditer(text):
+        if m.start() < pos:
+            continue  # inside an item already blanked
+        end = _item_end(text, m.end())
+        out.append(text[pos:m.start()])
+        out.append(re.sub(r"[^\n]", " ", text[m.start():end]))
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _format_args(rest: str) -> list[str]:
+    """The comma-separated arguments of a `format!(..., a, b)` call, given the
+    text after its format string; stops at the call's closing parenthesis."""
+    args, cur, depth = [], "", 0
+    for c in rest.lstrip().lstrip(","):
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        if c == "," and depth == 0:
+            args.append(cur)
+            cur = ""
+        else:
+            cur += c
+    if cur.strip():
+        args.append(cur)
+    return [a.strip().lstrip("&").strip() for a in args if a.strip()]
+
+
+def _safe_redirect_part(expr: str) -> bool:
+    expr = expr.strip().lstrip("&").strip()
+    if re.fullmatch(r'"[^"{]*"', expr):           # a literal with nothing interpolated
+        return True
+    if SAFE_REDIRECT_CALL.match(expr):
+        return True
+    # `frontend`, `ctx.frontend`, `crate::config::FRONTEND_URL`, `frontend.trim_end_matches('/')`
+    m = re.fullmatch(r"((?:self|ctx|\w+)\.|(?:\w+::)+)?(\w+)((?:\.\w+\([^()]*\))*)", expr)
+    return bool(m and m.group(2) in SAFE_REDIRECT_IDENTS)
+
+
+def safe_redirect_target(value: str) -> bool:
+    """Whether a Rust redirect target is a fixed origin or path, not request input."""
+    v = value.strip().lstrip("&").strip()
+    if re.match(r'"/', v) or SAFE_REDIRECT_CALL.match(v) or _safe_redirect_part(v.rstrip().rstrip(",")):
+        return True
+    m = re.match(r'format!\(\s*"((?:[^"\\]|\\.)*)"(.*)', v, re.S)
     if not m:
-        return text
-    head, tail = text[: m.start()], text[m.start():]
-    return head + "\n" * tail.count("\n")
+        return False
+    fmt, rest = m.groups()
+    inline = re.findall(r"\{([A-Za-z_]\w*)[^}]*\}", fmt)
+    return all(i in SAFE_REDIRECT_IDENTS for i in inline) and all(
+        _safe_redirect_part(a) for a in _format_args(rest))
 
 
 def matches_files(rule: Rule, rel: str) -> bool:
@@ -251,12 +423,15 @@ def lint_text(rel: str, text: str) -> list[Finding]:
             for i, ln in enumerate(lines, 1):
                 if re.search(r"\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write(ln)?|createContextualFragment)\b\s*[=(]", ln):
                     add(rule, i, True)
-                elif "dangerouslySetInnerHTML" in ln and not re.search(r"(?i)sanitiz|purify", ln):
+                # Safe only when the line itself calls the sanitizer; a variable
+                # merely NAMED like it (`unsanitizedHtml`) proves nothing.
+                elif "dangerouslySetInnerHTML" in ln and not re.search(
+                        r"DOMPurify\.sanitize\s*\(|\bsanitize\w*\s*\(", ln):
                     add(rule, i, True)
         elif rule.custom == "redirect":
             if rel.endswith(".rs"):
                 for m in RUST_REDIRECT.finditer(text):
-                    if not SAFE_TARGET.search(m.group("v") or m.group("w") or ""):
+                    if not safe_redirect_target(m.group("v") or m.group("w") or ""):
                         add(rule, m.start())
             else:
                 for i, ln in enumerate(lines, 1):
@@ -267,13 +442,15 @@ def lint_text(rel: str, text: str) -> list[Finding]:
                 r"#\[derive\([^)]*\bDeserialize\b[^)]*\)\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?struct\s+(\w+)[^{;]*\{",
                 text,
             ):
-                if re.search(r"(?i)(response|row|record|claims|config|event|payload_out|webhook|callback|state)$", m.group(1)):
+                # Only bodies we RECEIVE FROM an upstream API are exempt; a request
+                # struct named `UpdateState` or `WebhookCallback` is still client input.
+                if re.search(r"(Response|Claims)$", m.group(1)):
                     continue
                 start = text.count("\n", 0, m.end())
                 depth = 1
                 for i in range(start, len(lines)):
                     seg = lines[i] if i > start else text[m.end():].split("\n", 1)[0]
-                    if i > start and depth == 1 and ACCESS_FIELDS.search(seg):
+                    if i > start and depth == 1 and (ACCESS_FIELDS.search(seg) or ACCESS_RENAME.search(seg)):
                         add(rule, i + 1, True)
                     depth += seg.count("{") - seg.count("}")
                     if depth <= 0:
@@ -370,7 +547,174 @@ def ratchet(change: Change) -> list[Finding]:
         seen[f.key()] += 1
         if seen[f.key()] > old[f.key()]:
             added.append(f)
-    return added
+    return added + removed_controls(change)
+
+
+# ---- removed controls -------------------------------------------------------
+# The ratchet above only sees bad code being ADDED. These catch good code being
+# REMOVED: a handler that stops authenticating, a header nginx stops sending.
+
+# Calls that ARE a security control: authentication, authorization, OAuth state,
+# session binding, password checks, row-level security, ownership/policy gates.
+CONTROL_CALL = re.compile(
+    r"\b(get_user_id_from_request|require_\w+|ensure_\w+|verify_\w+|consume_state|callback_session_is"
+    r"|can_assign_role|with_rls_user_tx|domain_verified|email_owned_by_other_user|account_may_attach_mailbox"
+    r"|resolve_role_context\w*)\s*\(")
+FN_DEF = re.compile(r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)")
+# nginx directives that are a control; each kind is counted per file.
+NGINX_CONTROLS = {
+    "Strict-Transport-Security": r"^\s*add_header\s+Strict-Transport-Security\b",
+    "X-Content-Type-Options": r"^\s*add_header\s+X-Content-Type-Options\b",
+    "X-Frame-Options": r"^\s*add_header\s+X-Frame-Options\b",
+    "Content-Security-Policy": r"^\s*add_header\s+Content-Security-Policy\b",
+    "Referrer-Policy": r"^\s*add_header\s+Referrer-Policy\b",
+    "limit_req": r"^\s*limit_req(_zone)?\s",
+    "ssl_protocols": r"^\s*ssl_protocols\s",
+    "server_tokens off": r"^\s*server_tokens\s+off\b",
+}
+
+
+def _code_only(text: str) -> str:
+    """Rust text with `//` comments dropped, so a commented-out gate doesn't count."""
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def fn_controls(text: str) -> dict[str, tuple[int, int]]:
+    """fn name -> (control calls in its body, line of its definition)."""
+    text = strip_rust_tests(text)
+    out: dict[str, tuple[int, int]] = {}
+    for m in FN_DEF.finditer(text):
+        body = text[m.start():_item_end(text, m.end())]
+        n = len(CONTROL_CALL.findall(_code_only(body)))
+        prev = out.get(m.group(1), (0, text.count("\n", 0, m.start()) + 1))
+        out[m.group(1)] = (prev[0] + n, prev[1])
+    return out
+
+
+def removed_controls(change: Change) -> list[Finding]:
+    rule = next(r for r in RULES if r.id == "control-removed")
+    if not change.old_text or not in_scope(change.path):
+        return []
+    new_lines = change.new_text.split("\n")
+    found = []
+
+    def flag(line: int, what: str) -> None:
+        if not suppressed(new_lines, line - 1, rule.id):
+            found.append(Finding(rule.id, change.path, line, new_lines[line - 1] if line <= len(new_lines) else "",
+                                 f"{rule.message} ({what})", rule.casa))
+
+    if change.path.endswith(".rs"):
+        old, new = fn_controls(change.old_text), fn_controls(change.new_text)
+        for name, (n_old, _) in old.items():
+            if name in new and new[name][0] < n_old:
+                flag(new[name][1], f"fn {name}: {n_old} -> {new[name][0]} security-gate calls")
+    elif re.search(r"\.(conf|template)$", change.path) and change.path.startswith("infra/nginx/"):
+        for what, pat in NGINX_CONTROLS.items():
+            n_old = len(re.findall(pat, change.old_text, re.M))
+            n_new = len(re.findall(pat, change.new_text, re.M))
+            if n_new < n_old:
+                flag(1, f"{what}: {n_old} -> {n_new}")
+    return found
+
+
+# ---- required controls (absolute, checked on every run) -----------------------
+
+def fn_body(text: str, name: str) -> str | None:
+    m = re.search(rf"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+{name}\b", text)
+    return text[m.start():_item_end(text, m.end())] if m else None
+
+
+def _need(text: str | None, where: str, needed: list[str], forbidden: list[str] = ()) -> list[str]:
+    if text is None:
+        return [f"{where} not found"]
+    code = _code_only(text)
+    return ([f"{where}: missing `{p}`" for p in needed if not re.search(p, code, re.M)]
+            + [f"{where}: contains `{p}`" for p in forbidden if re.search(p, code, re.M)])
+
+
+def _jwt_lifetime(t: str) -> list[str]:
+    probs = _need(fn_body(t, "create_jwt_with_mode"), "create_jwt_with_mode", [r"Duration::hours\(\s*\d+\s*\)"])
+    code = _code_only(strip_rust_tests(t))
+    probs += [f"Duration::hours({h}) exceeds 24" for h in re.findall(r"Duration::hours\(\s*(\d+)\s*\)", code) if int(h) > 24]
+    probs += [f"`{d}` lifetime (stateless tokens live at most 24 hours)"
+              for d in re.findall(r"Duration::(?:days|weeks)\(", code)]
+    return probs
+
+
+def _tls(t: str) -> list[str]:
+    lines = [ln for ln in t.split("\n") if re.match(r"^\s*ssl_protocols\s", ln)]
+    if not lines:
+        return ["no ssl_protocols directive"]
+    return [f"`{ln.strip()}` allows a protocol below TLS 1.2" for ln in lines
+            if set(re.findall(r"\b(SSLv\d|TLSv[\d.]+)", ln)) - {"TLSv1.2", "TLSv1.3"}]
+
+
+def _headers(t: str) -> list[str]:
+    code = "\n".join(ln for ln in t.split("\n") if not ln.lstrip().startswith("#"))
+    probs = []
+    ages = [int(a) for a in re.findall(r"add_header\s+Strict-Transport-Security\s+\"max-age=(\d+)", code)]
+    if not ages or min(ages) < 31536000:
+        probs.append("Strict-Transport-Security with max-age >= 31536000 missing")
+    for need, label in ((r"add_header\s+X-Content-Type-Options\s+\"?nosniff", "X-Content-Type-Options nosniff"),
+                        (r"add_header\s+Content-Security-Policy\s", "Content-Security-Policy"),
+                        (r"frame-ancestors\s+'none'|add_header\s+X-Frame-Options\s+\"?DENY", "frame-ancestors 'none' / X-Frame-Options DENY"),
+                        (r"server_tokens\s+off", "server_tokens off")):
+        if not re.search(need, code):
+            probs.append(f"{label} missing")
+    return probs
+
+
+SEC = "backend/crates/wayve-security/src"
+SRV = "backend/crates/wayve-server/src"
+REQUIRED_CONTROLS = [
+    ("auth-cookie-flags", ["2.3.1", "2.3.2", "3.1.5"], f"{SEC}/jwt.rs",
+     lambda t: _need(fn_body(t, "auth_cookie"), "auth_cookie",
+                     [r"\.http_only\(\s*true\s*\)", r"\.same_site\(\s*SameSite::(Lax|Strict)\s*\)",
+                      r"\.secure\(", r"auth_cookie_secure\(\)"])),
+    ("jwt-lifetime-24h", ["2.2.3"], f"{SEC}/jwt.rs", _jwt_lifetime),
+    ("jwt-signature-verified", ["2.3.4"], f"{SEC}/jwt.rs",
+     lambda t: _need(t, "jwt.rs", [r"decode::<", r"Validation::new\(\s*Algorithm::HS256\s*\)"],
+                     [r"insecure_disable_signature_validation", r"validate_exp\s*=\s*false", r"dangerous_insecure_decode"])),
+    ("tls-1.2-plus", ["4.1.1"], "infra/nginx/nginx.prod.conf.template", _tls),
+    ("security-headers", ["4.1.1", "5.1.7", "6.2.1"], "infra/nginx/nginx.prod.conf.template", _headers),
+    ("middleware-wired", ["3.1.1", "1.1.1", "3.1.5"], f"{SRV}/main.rs",
+     lambda t: _need(t, "main.rs", [r"\.wrap\(\s*ApiKeyMiddleware\s*\)", r"\.wrap\(\s*RateLimitMiddleware\s*\)",
+                                    r"\.wrap\(\s*startup::build_cors\("])),
+    ("cors-single-origin", ["3.1.5", "6.3.1"], f"{SRV}/startup.rs",
+     lambda t: _need(fn_body(t, "build_cors"), "build_cors", [r"\.allowed_origin\("],
+                     [r"Cors::permissive", r"allow_any_origin", r"allowed_origin_fn", r"send_wildcard"])),
+    ("rls-restricted-role", ["3.1.4"], f"{SRV}/db.rs", lambda t: _need(t, "db.rs", [r"SET LOCAL ROLE wayve_app"])),
+    ("aes-256-gcm-hkdf", ["4.1.3", "4.1.4"], f"{SEC}/encryption.rs",
+     lambda t: _need(t, "encryption.rs", [r"\bAes256Gcm\b", r"Hkdf::<Sha512>"])),
+    ("prod-cookie-secure-env", ["2.3.1"], "backend/.env.production.example",
+     lambda t: [] if re.search(r"(?m)^AUTH_COOKIE_SECURE=true\s*$", t) else ["AUTH_COOKIE_SECURE=true missing"]),
+]
+
+
+def read_scoped(scope: str, rng: str | None, path: str) -> str | None:
+    if scope == "staged":
+        out = subprocess.run(["git", "show", f":{path}"], cwd=ROOT, capture_output=True)
+        return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else None
+    if scope == "range" and rng:
+        rev = rng.partition("..")[2] or "HEAD"
+        out = subprocess.run(["git", "show", f"{rev}:{path}"], cwd=ROOT, capture_output=True)
+        return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else None
+    p = ROOT / path
+    return p.read_text("utf-8", "replace") if p.is_file() else None
+
+
+def cmd_required(rest: list[str]) -> int:
+    scope, rng = parse_scope(rest)
+    failures = []
+    for cid, casa, path, check in REQUIRED_CONTROLS:
+        text = read_scoped(scope, rng, path)
+        probs = [f"{path} is missing"] if text is None else check(text)
+        failures += [f"[{cid}] (CASA {', '.join(casa)}) {p}" for p in probs]
+    for f in failures:
+        print(f, file=sys.stderr)
+    print(f"required controls ({scope}): {len(REQUIRED_CONTROLS)} checked, {len(failures)} problem(s)",
+          file=sys.stderr)
+    return 1 if failures else 0
 
 
 def env_added(chs: list[Change]) -> list[Finding]:
@@ -449,10 +793,17 @@ def eslint_errors(rel: str, text: str) -> Counter:
     proc = subprocess.run(
         ["npx", "--no-install", "eslint", "--format", "json", "--stdin", "--stdin-filename", rel[len("frontend/"):]],
         cwd=ROOT / "frontend", input=text, capture_output=True, text=True)
-    try:
-        data = json.loads(proc.stdout or "[]")
-    except json.JSONDecodeError:
-        raise RuntimeError(f"eslint failed on {rel}: {proc.stderr.strip()[:400]}")
+    # Fail closed: exit 0 = clean, 1 = lint errors; anything else (2 = config or
+    # crash, 127 = not installed) or a missing report means ESLint did not run.
+    data = None
+    if proc.returncode in (0, 1):
+        try:
+            data = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            data = None
+    if not isinstance(data, list) or not data:
+        raise RuntimeError(f"eslint did not run on {rel} (exit {proc.returncode}): "
+                           f"{(proc.stderr or proc.stdout).strip()[:400]}")
     lines = text.split("\n")
     errs: Counter = Counter()
     for res in data:
@@ -473,8 +824,12 @@ def cmd_eslint(rest: list[str]) -> int:
                if c.path.startswith("frontend/") and re.search(r"\.(ts|tsx|js|jsx)$", c.path)]
     added = []
     for c in targets:
-        new = eslint_errors(c.path, c.new_text)
-        old = eslint_errors(c.old_path or c.path, c.old_text) if c.old_text else Counter()
+        try:
+            new = eslint_errors(c.path, c.new_text)
+            old = eslint_errors(c.old_path or c.path, c.old_text) if c.old_text else Counter()
+        except RuntimeError as e:
+            print(f"eslint ratchet: FAILED CLOSED. {e}", file=sys.stderr)
+            return 1
         for k, n in new.items():
             if n > old[k]:
                 added.append(f"{c.path}: [{k[0]}] {first_msg.get(k, '')}\n    {k[1][:160]}")
@@ -532,6 +887,7 @@ def main(argv: list[str]) -> int:
     cmd, rest = argv[0], argv[1:]
     handlers = {"lint": lambda: cmd_lint(rest), "eslint": lambda: cmd_eslint(rest),
                 "changed": lambda: cmd_changed(rest), "audit": lambda: cmd_audit_ratchet(rest),
+                "required": lambda: cmd_required(rest),
                 "list-rules": cmd_list_rules}
     if cmd not in handlers:
         print(__doc__, file=sys.stderr)

@@ -1399,6 +1399,13 @@ pub async fn admin_create_user(
         );
     }
 
+    // Checked before anything is written, so a refused or malformed role never
+    // leaves a half-created user behind (CASA 3.1.2).
+    let role: &'static str = match new_account_role(&ctx, account_type, data.role.as_deref()) {
+        Ok(role) => role,
+        Err(response) => return Ok(response),
+    };
+
     // Everything below this line mutates (organizations upsert, seat accounting,
     // keypair provisioning, the users insert), so a bad code must fail here and
     // leave no partial state.
@@ -1441,20 +1448,29 @@ pub async fn admin_create_user(
                 .json(serde_json::json!({ "message": "Organization name is required for organization admin accounts" })));
         };
 
+        // A founder opens a NEW organization and becomes its owner. The name used
+        // to upsert (`ON CONFLICT (name) DO UPDATE ... RETURNING id`), which
+        // handed back an EXISTING org's id, so this made the new account owner
+        // of someone else's organization (CASA 3.1.2). A taken name is a 409.
         match sqlx::query(
             r#"
             INSERT INTO organizations (name, slug)
             VALUES ($1, lower(regexp_replace($1, '[^a-zA-Z0-9]+', '', 'g')))
-            ON CONFLICT (name) DO UPDATE
-                SET slug = COALESCE(organizations.slug, EXCLUDED.slug)
+            ON CONFLICT (name) DO NOTHING
             RETURNING id
             "#,
         )
         .bind(organization_name)
-        .fetch_one(pool.get_ref())
+        .fetch_optional(pool.get_ref())
         .await
         {
-            Ok(row) => Some(row.get("id")),
+            Ok(Some(row)) => Some(row.get("id")),
+            Ok(None) => {
+                warn!(target: "auth", actor = ctx.user_id, "admin create refused: organization name already exists");
+                return Ok(HttpResponse::Conflict().json(serde_json::json!({
+                    "message": "An organization with that name already exists. Add the person to it as a member instead."
+                })));
+            }
             Err(e) => {
                 if e.to_string().contains("duplicate key") {
                     return Ok(HttpResponse::Conflict().json(serde_json::json!({
@@ -1589,18 +1605,8 @@ pub async fn admin_create_user(
             let email: String = row.get("email");
             let account_type: String = row.get("account_type");
             let organization_id: Option<i32> = row.try_get("organization_id").ok().flatten();
-            // The members-table CHECK constraints reject anything outside the 9-role
-            // catalog, so a bad string surfaces as a 500 rather than a silent default.
-            // The frontend dropdown offers only guest/developer/member/support.
-            let role_owned = data
-                .role
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string);
-            let role: &str = role_owned
-                .as_deref()
-                .unwrap_or_else(|| default_role_for_account_type(&account_type));
+            // `role` was validated against what the creator may grant by
+            // `new_account_role` before the user row was written.
 
             if normalized_account_type(&account_type) == "platform_admin" {
                 sqlx::query(
@@ -1707,6 +1713,53 @@ pub async fn admin_create_user(
             Err(AppError::Db(e))
         }
     }
+}
+
+/// The role a newly created account gets in its scope, or the refusal to send.
+///
+/// The role used to come straight from the request body, so anyone with
+/// `members:manage` (an org `admin` or `security` member, platform `admin`
+/// staff) could create an `owner`, or a platform account that defaults to
+/// `owner`. Now the role, requested or defaulted, must be a catalog role the
+/// creator is allowed to grant, by the same rule as changing a member's role:
+/// `can_assign_role`. Only an owner may create another owner.
+///
+/// A founder (`organization_admin`) opens a brand-new organization, so they
+/// become its owner; that grants nothing in the creator's own scope, and the
+/// requested role is not consulted. A personal account has no member row.
+fn new_account_role(
+    ctx: &rbac::RoleContext,
+    account_type: &str,
+    requested: Option<&str>,
+) -> std::result::Result<&'static str, HttpResponse> {
+    match normalized_account_type(account_type) {
+        "organization_admin" => return Ok("owner"),
+        "personal" => return Ok(default_role_for_account_type("personal")),
+        _ => {}
+    }
+    let wanted = requested
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| default_role_for_account_type(account_type));
+    let Some(role) = Role::ALL.into_iter().find(|r| r.as_str() == wanted) else {
+        return Err(HttpResponse::BadRequest()
+            .json(serde_json::json!({ "message": format!("Unknown role '{wanted}'") })));
+    };
+    let may_grant =
+        rbac::can_assign_role(ctx, role, role) && (role != Role::Owner || ctx.role == Role::Owner);
+    if !may_grant {
+        warn!(
+            target: "auth",
+            actor = ctx.user_id,
+            actor_role = ctx.role.as_str(),
+            new_role = role.as_str(),
+            "admin create refused: creator may not grant this role"
+        );
+        return Err(HttpResponse::Forbidden().json(serde_json::json!({
+            "message": format!("You can't create an account with the {} role.", role.label())
+        })));
+    }
+    Ok(role.as_str())
 }
 
 fn generate_temp_password() -> String {
