@@ -9,7 +9,9 @@
 #   CASA_REVIEW_TIMEOUT=secs    default 420
 set -uo pipefail
 
-[[ -n "${CASA_IN_REVIEW:-}" ]] && exit 0
+# No CASA_IN_REVIEW early exit here: the reviewer session has no Bash, so it can
+# never reach git. That variable only silences the Claude-side hooks
+# (claude-stop-gate.sh, casa_check.py --hook) inside the nested review.
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 
@@ -83,8 +85,15 @@ out="$(printf '%s\n' "$diff" | CASA_IN_REVIEW=1 perl -e 'alarm shift; exec @ARGV
     --output-format text 2>&1)"
 rc=$?
 
-verdict="$(printf '%s\n' "$out" | grep -Eo 'CASA_REVIEW: (PASS|FAIL)' | tail -1)"
-printf '%s\n' "$out" | grep -v -E '^CASA_REVIEW: (PASS|FAIL)$' | sed 's/^/  /'
+# The verdict is the LAST non-empty line, exactly, from a run that exited 0. A
+# "CASA_REVIEW: PASS" anywhere else (quoted from the diff, or left behind by a
+# run killed mid-answer) is not a verdict.
+last="$(printf '%s\n' "$out" | sed -e 's/[[:space:]]*$//' | awk 'NF { l = $0 } END { print l }')"
+verdict=""
+if [[ $rc -eq 0 && ( "$last" == "CASA_REVIEW: PASS" || "$last" == "CASA_REVIEW: FAIL" ) ]]; then
+  verdict="$last"
+fi
+printf '%s\n' "$out" | grep -v -E '^CASA_REVIEW: (PASS|FAIL)[[:space:]]*$' | sed 's/^/  /'
 
 if [[ "$verdict" == "CASA_REVIEW: PASS" ]]; then
   echo "claude-review: PASS"
