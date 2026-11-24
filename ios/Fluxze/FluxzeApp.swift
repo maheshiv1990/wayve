@@ -153,6 +153,8 @@ struct MainTabView: View {
         .onChange(of: notificationsOn) { _, _ in Notifier.setBadge(mail: emails.unreadTotal, chat: chat.totalUnread) }
         // New mail is looked for once a minute while the app is in front.
         .task {
+            // Starts WebKit now, so the first email opened doesn't wait for it.
+            EmailWebViews.prewarm()
             _ = await emails.checkForNewMail()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))

@@ -104,6 +104,20 @@ mod tests {
         assert_eq!(labels[0]["name"], "Work/Clients");
         assert_eq!(labels[0]["unread"], 1, "trashed mail is not counted");
 
+        // counts=false (the iPhone app) skips the folder badges, same labels.
+        let req = actix_test::TestRequest::get()
+            .uri("/emails/sidebar?counts=false")
+            .insert_header((
+                "Authorization",
+                format!("Bearer {}", jwt_for(me, "ignored@example.com")),
+            ))
+            .to_request();
+        let resp = actix_test::call_service(&app, req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let lean: Value = actix_test::read_body_json(resp).await;
+        assert_eq!(lean["counts"], serde_json::json!({}), "no folder counts");
+        assert_eq!(lean["labels"], body["labels"], "labels are unchanged");
+
         // Opening the label lists that one email.
         let rows = repo::list(
             &pool,

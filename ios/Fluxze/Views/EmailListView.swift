@@ -23,6 +23,19 @@ struct EmailListView: View {
     var body: some View {
         NavigationStack {
             content
+                // A folder, label, mailbox or search switch is on its way: the
+                // list below is still the previous one.
+                .overlay(alignment: .top) {
+                    if store.isSwitching {
+                        ProgressView()
+                            .padding(10)
+                            .background(.regularMaterial, in: Capsule())
+                            .padding(.top, 8)
+                            .transition(.opacity)
+                            .accessibilityLabel("Loading")
+                    }
+                }
+                .animation(.easeInOut(duration: 0.15), value: store.isSwitching)
                 // The inbox has no title; other folders say where you are.
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
@@ -86,7 +99,8 @@ struct EmailListView: View {
                     .onChange(of: proxy.size.width) { _, width in barWidth = width }
             }
         }
-        .task { if !store.hasLoaded { await store.load() } }
+        // At launch the app's new-mail check may already be loading the inbox.
+        .task { if !store.hasLoaded, !store.isLoading { await store.load() } }
     }
 
     /// The round ✎ button floating over the list, for a new email.
@@ -211,7 +225,7 @@ struct EmailListView: View {
 
     private func applySearch(_ text: String) {
         store.query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task { await store.load() }
+        Task { await store.load(refreshingMenus: false) }
     }
 
     @ViewBuilder

@@ -82,23 +82,50 @@ final class EmailsStore: ObservableObject {
         return components.string ?? "/api/emails?folder=inbox"
     }
 
+    /// The ☰ menu's labels only: `counts=false` spares the server the folder
+    /// badges (one count per folder, run in turn), which the app doesn't show.
+    static let sidebarPath = "/api/emails/sidebar?counts=false"
+
+    /// A folder, label, mailbox or search switch is loading: the list on screen
+    /// is the previous one until it lands.
+    @Published private(set) var isSwitching = false
+    /// The mailbox list and labels have been read once.
+    private var menusLoaded = false
+
+    /// Reloads the list and the ☰ menu's mailboxes and labels (launch, pull to
+    /// refresh, a mailbox added or removed).
     func load() async {
+        await load(refreshingMenus: true)
+    }
+
+    /// Lists what's picked. The list shows as soon as it arrives; the menus
+    /// fill in after it, so the slower labels never hold the mail back. A view
+    /// switch leaves the menus alone (they span every mailbox and folder).
+    func load(refreshingMenus: Bool) async {
         generation += 1
         let mine = generation
         isLoading = true
-        defer { if mine == generation { isLoading = false } }
+        isSwitching = hasLoaded && !refreshingMenus
+        defer {
+            if mine == generation {
+                isLoading = false
+                isSwitching = false
+            }
+        }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let menus = refreshingMenus || !menusLoaded
+        async let accountList = menus ? fetchAccounts() : nil
+        async let labelList = menus ? fetchLabels() : nil
         do {
-            async let accountList: [MailAccount] = api.get("/api/accounts")
-            async let sidebar: MailSidebar = api.get("/api/emails/sidebar")
             let page: [EmailSummary] = try await api.get(Self.listPath(folder: folder, label: label, accountID: accountID, query: q, before: nil))
             guard mine == generation else { return }
             emails = page
             hasMore = page.count >= Self.pageSize
-            // Accounts only fill the mailbox menu; a failure there shouldn't hide mail.
-            accounts = (try? await accountList) ?? accounts
-            labels = (try? await sidebar)?.labels ?? labels
             errorMessage = nil
+            // The launch load stands in for the first new-mail check.
+            if knownInbox == nil, isInbox, accountID == nil, q.isEmpty {
+                knownInbox = Set(page.map(\.id))
+            }
         } catch APIError.unauthorized {
             // AppState signs out.
         } catch {
@@ -106,6 +133,24 @@ final class EmailsStore: ObservableObject {
             errorMessage = error.localizedDescription
         }
         hasLoaded = true
+        isLoading = false
+        isSwitching = false
+        guard menus else { return }
+        // The menus only fill the ☰ panel and badges; a failure keeps the last.
+        let fetchedAccounts = await accountList
+        let fetchedLabels = await labelList
+        if let fetchedAccounts { accounts = fetchedAccounts }
+        if let fetchedLabels { labels = fetchedLabels }
+        if fetchedAccounts != nil, fetchedLabels != nil { menusLoaded = true }
+    }
+
+    private func fetchAccounts() async -> [MailAccount]? {
+        try? await api.get("/api/accounts")
+    }
+
+    private func fetchLabels() async -> [MailLabel]? {
+        let sidebar: MailSidebar? = try? await api.get(Self.sidebarPath)
+        return sidebar?.labels
     }
 
     func loadMore() async {
@@ -143,6 +188,12 @@ final class EmailsStore: ObservableObject {
     /// last look (nothing the first time). Also brings the unread counts up to
     /// date, and puts the new mail at the top of the inbox when it's showing.
     func checkForNewMail() async -> [EmailSummary] {
+        // At launch the inbox's first load does this check's work (the list,
+        // the mailboxes, the ids to compare against), so it isn't fetched twice.
+        if knownInbox == nil, !hasLoaded {
+            if !isLoading { await load() }
+            if knownInbox != nil || isLoading { return [] }
+        }
         let path = Self.listPath(folder: .inbox, accountID: nil, query: "", before: nil)
         guard let page: [EmailSummary] = try? await api.get(path) else { return [] }
         if let fresh: [MailAccount] = try? await api.get("/api/accounts") { accounts = fresh }
@@ -203,12 +254,12 @@ final class EmailsStore: ObservableObject {
     func show(_ folder: MailFolder) {
         self.folder = folder
         label = nil
-        Task { await load() }
+        Task { await load(refreshingMenus: false) }
     }
 
     func show(_ label: MailLabel) {
         self.label = label
-        Task { await load() }
+        Task { await load(refreshingMenus: false) }
     }
 
     /// Removes one of the user's own mailboxes from Hadal
@@ -235,7 +286,7 @@ final class EmailsStore: ObservableObject {
         guard accountID != self.accountID else { return }
         self.accountID = accountID
         label = nil
-        Task { await load() }
+        Task { await load(refreshingMenus: false) }
     }
 
     /// The page where the user signs in to the provider to connect another
