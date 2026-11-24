@@ -77,7 +77,8 @@ related_tests() {
 
 # ---- quick ------------------------------------------------------------------
 step "casa: checker self-tests" python3 -m unittest -q scripts/test_casa_check.py
-step "casa: rules on added code" python3 scripts/casa_check.py lint "${SCOPE[@]}"
+step "casa: rules on added code + removed controls" python3 scripts/casa_check.py lint "${SCOPE[@]}"
+step "casa: required controls present" python3 scripts/casa_check.py required "${SCOPE[@]}"
 if touches '^backend/.*\.(rs|toml)$'; then
   step "backend: rustfmt" bash -c 'cd backend && cargo fmt --check'
   # Matches smoke.yml: production code only (test code may unwrap/expect).
