@@ -470,17 +470,22 @@ pub async fn resolve_role_context(pool: &PgPool, user_id: i32) -> Result<RoleCon
         .unwrap_or_else(|_| "personal".to_string());
     let organization_id: Option<i32> = row.try_get("organization_id").ok().flatten();
 
+    // A role comes only from a membership row. An admin-type account WITHOUT one
+    // (a half-finished create, a removed row, a hand edit) resolves to Guest,
+    // never Owner: a missing record must not be the most privileged state
+    // (CASA 3.1.3, fail closed). Every real admin has a row: each create path
+    // writes one, and the boot backfill in startup.rs covers legacy accounts.
     let (scope, role) = if account_type == "platform_admin" {
         let role = row
             .try_get::<Option<String>, _>("platform_role")
             .ok()
             .flatten()
             .map(|stored| Role::from_str(&stored))
-            .unwrap_or(Role::Owner);
+            .unwrap_or(Role::Guest);
         (Scope::Platform, role)
     } else if organization_id.is_some() {
         let default = if account_type == "organization_admin" {
-            Role::Owner
+            Role::Guest
         } else {
             Role::Member
         };

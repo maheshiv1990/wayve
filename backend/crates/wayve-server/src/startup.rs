@@ -185,7 +185,7 @@ pub async fn ensure_email_schema(pool: &PgPool) {
         "INSERT INTO organization_members (organization_id, user_id, role)
          SELECT organization_id, id,
                 CASE
-                    WHEN account_type = 'organization_admin' THEN 'owner'
+                    WHEN account_type = 'organization_admin' THEN 'guest'
                     ELSE 'member'
                 END
          FROM users
@@ -205,7 +205,7 @@ pub async fn ensure_email_schema(pool: &PgPool) {
             role IN ('owner', 'super_admin', 'admin', 'security', 'billing', 'developer', 'support', 'member', 'guest')
         )",
         "INSERT INTO platform_members (user_id, role)
-         SELECT id, 'owner'
+         SELECT id, 'guest'
          FROM users
          WHERE account_type = 'platform_admin'
          ON CONFLICT (user_id) DO NOTHING",

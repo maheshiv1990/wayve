@@ -137,10 +137,13 @@ ALTER TABLE organization_members ADD CONSTRAINT organization_members_role_chk CH
     role IN ('owner', 'super_admin', 'admin', 'security', 'billing', 'developer', 'support', 'member', 'guest')
 );
 
+-- Backfill for accounts that predate RBAC. A row-less admin account gets the
+-- least privilege ('guest'), never 'owner': a missing record must not grant
+-- the most privileged role (CASA 3.1.3). Real admins get their row when created.
 INSERT INTO organization_members (organization_id, user_id, role)
 SELECT organization_id, id,
        CASE
-           WHEN account_type = 'organization_admin' THEN 'owner'
+           WHEN account_type = 'organization_admin' THEN 'guest'
            ELSE 'member'
        END
 FROM users
@@ -301,8 +304,11 @@ ALTER TABLE platform_members ADD CONSTRAINT platform_members_role_chk CHECK (
     role IN ('owner', 'super_admin', 'admin', 'security', 'billing', 'developer', 'support', 'member', 'guest')
 );
 
+-- Backfill for accounts that predate RBAC. A row-less admin account gets the
+-- least privilege ('guest'), never 'owner': a missing record must not grant
+-- the most privileged role (CASA 3.1.3). Real admins get their row when created.
 INSERT INTO platform_members (user_id, role)
-SELECT id, 'owner'
+SELECT id, 'guest'
 FROM users
 WHERE account_type = 'platform_admin'
 ON CONFLICT (user_id) DO NOTHING;
