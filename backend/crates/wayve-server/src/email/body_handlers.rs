@@ -293,6 +293,15 @@ pub async fn get_email_body(
     );
 
     let res: Value = match HTTP_CLIENT.get(&url).bearer_auth(&token).send().await {
+        // A Gmail error has no payload: reading it would store "" as the body.
+        Ok(r) if !r.status().is_success() => {
+            warn!(target: "gmail", email_id, status = %r.status(), "gmail body request refused");
+            if let Some(body) = stored_body.as_ref() {
+                EMAIL_BODY_CACHE.insert(cache_key, body.clone()).await;
+                return Ok(HttpResponse::Ok().json(serde_json::json!({ "body": body })));
+            }
+            return Ok(HttpResponse::BadGateway().finish());
+        }
         Ok(r) => match r.json().await {
             Ok(v) => v,
             Err(e) => {
