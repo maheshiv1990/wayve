@@ -168,8 +168,8 @@ RULES: list[Rule] = [
          r"|(?i:\b(const|static)\s+\w*(secret|password|passwd|api_?key|private_key|token|aes_key)\w*\s*:\s*&\s*('static\s+)?str\s*=\s*\"[^\"]{8,}\")",
          "Hardcoded secret; load it from the server-only env."),
     Rule("secret-default-value", ["6.7.1", "3.1.3"], RS,
-         r"env::var\(\s*\"[A-Z0-9_]*(SECRET|KEY|TOKEN|PASSWORD|PASSWD|SALT|PRIVATE)[A-Z0-9_]*\"\s*\)\s*"
-         r"\.(unwrap_or|unwrap_or_else|unwrap_or_default)\s*\(",
+         r"\b(env|dotenvy|dotenv)::var\(\s*\"[A-Z0-9_]*(SECRET|KEY|TOKEN|PASSWORD|PASSWD|SALT|PRIVATE)[A-Z0-9_]*\"\s*\)\s*"
+         r"(\.ok\(\)\s*)?\.(unwrap_or|unwrap_or_else|unwrap_or_default)\s*\(",
          "A missing secret must disable the feature (fail closed), never fall back to a default value.",
          multiline=True),
     Rule("debug-artifacts", ["6.2.1"], RS + WEB + ["vite.config.ts"],
