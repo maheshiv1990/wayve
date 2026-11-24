@@ -1,6 +1,6 @@
 use crate::prelude::*;
 use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 #[derive(Debug, Clone)]
 pub struct AttachmentMeta {
@@ -76,10 +76,22 @@ fn collect_attachments(payload: &Value, attachments: &mut Vec<AttachmentMeta>) {
     }
 }
 
+/// Gmail's `body.data`: base64url, with or without `=` padding. Both are read
+/// (a padded-only decoder turns an unpadded body into ""); standard-alphabet
+/// input is accepted too. Undecodable input yields "".
 pub fn decode_base64(data: &str) -> String {
-    let fixed = data.replace("-", "+").replace("_", "/");
+    let fixed: String = data
+        .trim()
+        .trim_end_matches('=')
+        .chars()
+        .map(|c| match c {
+            '+' => '-',
+            '/' => '_',
+            other => other,
+        })
+        .collect();
 
-    let decoded = STANDARD.decode(fixed).unwrap_or_default();
+    let decoded = URL_SAFE_NO_PAD.decode(fixed).unwrap_or_default();
 
     String::from_utf8_lossy(&decoded).to_string()
 }
