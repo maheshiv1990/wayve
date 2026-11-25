@@ -14,4 +14,9 @@ pub struct Account {
     shared_label: Option<String>,
     #[serde(default)]
     is_owner: bool,
+    // The mailbox of a personal account's own sign-in address. It can't be
+    // removed (`routes::account::delete_account` refuses), so clients hide
+    // the remove control for it.
+    #[serde(default)]
+    is_primary: bool,
 }

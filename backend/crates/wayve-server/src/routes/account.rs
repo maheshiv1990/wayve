@@ -75,6 +75,27 @@ pub async fn delete_account(
 
     let id = path.into_inner();
 
+    // A personal account's own sign-in address is its primary mailbox and
+    // stays connected for the life of the account.
+    let is_primary: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+           SELECT 1 FROM email_accounts a
+             JOIN users u ON u.id = a.user_id
+            WHERE a.id = $1 AND a.user_id = $2
+              AND u.account_type = 'personal'
+              AND lower(u.email) = lower(a.email))",
+    )
+    .bind(id)
+    .bind(user_id)
+    .fetch_one(pool.get_ref())
+    .await?;
+    if is_primary {
+        return Ok(HttpResponse::Conflict().json(serde_json::json!({
+            "error": "primary_mailbox",
+            "message": "Your account's primary email can't be removed."
+        })));
+    }
+
     let deleted = sqlx::query(&format!(
         "DELETE FROM email_accounts WHERE id = $1 AND user_id = $2 RETURNING {GRANT_COLUMNS}"
     ))

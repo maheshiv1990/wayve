@@ -8,6 +8,8 @@ struct MailAccount: Codable, Identifiable, Hashable {
     var unreadCount: Int?
     let isShared: Bool?
     let sharedLabel: String?
+    /// The account's own sign-in address; the server refuses to remove it.
+    var isPrimary: Bool? = nil
 
     var label: String {
         if let sharedLabel, !sharedLabel.isEmpty { return sharedLabel }

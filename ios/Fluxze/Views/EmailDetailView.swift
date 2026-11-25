@@ -389,15 +389,13 @@ struct HTMLView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
 
     func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.defaultWebpagePreferences.allowsContentJavaScript = false
-        config.dataDetectorTypes = [.link, .phoneNumber]
-        let view = WKWebView(frame: .zero, configuration: config)
+        let view = EmailWebViews.take()
         view.navigationDelegate = context.coordinator
-        view.scrollView.isScrollEnabled = false
-        view.isOpaque = false
-        view.backgroundColor = .clear
         return view
+    }
+
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        EmailWebViews.giveBack(view)
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {
@@ -493,6 +491,55 @@ struct HTMLView: UIViewRepresentable {
             }
             decisionHandler(.allow)
         }
+    }
+}
+
+/// The web view email bodies render in, kept between emails. A new WKWebView
+/// starts its own WebKit process, about a second before anything shows (3 s
+/// for the first one after launch); a kept one shows the next email in a few
+/// milliseconds. One spare is kept, so a second body on screen at once (rare)
+/// gets a new view.
+@MainActor
+enum EmailWebViews {
+    private static var spare: WKWebView?
+
+    /// Creates the spare and starts its WebKit process ahead of the first email.
+    static func prewarm() {
+        guard spare == nil else { return }
+        let view = make()
+        // The email page itself, empty: an empty string doesn't start WebKit,
+        // and measured the first email still took 3 s.
+        view.loadHTMLString(HTMLView.document(""), baseURL: nil)
+        spare = view
+    }
+
+    static func take() -> WKWebView {
+        if let view = spare {
+            spare = nil
+            return view
+        }
+        return make()
+    }
+
+    /// Takes a view back once its email closes, emptied so nothing of that
+    /// email stays in it.
+    static func giveBack(_ view: WKWebView) {
+        view.stopLoading()
+        view.navigationDelegate = nil
+        view.loadHTMLString("", baseURL: nil)
+        if spare == nil { spare = view }
+    }
+
+    /// Scripts stay off for every email; the app only measures the page.
+    private static func make() -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        config.dataDetectorTypes = [.link, .phoneNumber]
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.scrollView.isScrollEnabled = false
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        return view
     }
 }
 

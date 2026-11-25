@@ -106,7 +106,11 @@ async fn main() -> std::io::Result<()> {
 
     let server = HttpServer::new(move || {
         App::new()
-            .wrap(TracingLogger::default())
+            // Redacts secret query values (session tokens, the Gmail push
+            // secret) from `http.target` before anything is logged.
+            .wrap(TracingLogger::<
+                observability::root_span::RedactingRootSpanBuilder,
+            >::new())
             // Actix runs the LAST `.wrap()` first, so ActivityLogMiddleware runs
             // before ApiKeyMiddleware. It resolves the actor from the response's
             // request, after ApiKeyMiddleware has injected its principal, so the

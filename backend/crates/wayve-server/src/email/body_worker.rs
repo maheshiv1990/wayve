@@ -13,11 +13,11 @@ use tracing::{Instrument, debug, error, info, instrument};
 type FetchTask =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<FetchedBody>>> + Send>>;
 
-struct FetchedBody {
+pub(crate) struct FetchedBody {
     id: i32,
     account_id: i32,
     gmail_id: String,
-    body: String,
+    pub(crate) body: String,
     attachments: Vec<AttachmentMeta>,
 }
 
@@ -381,20 +381,29 @@ fn fetched_body(res: &Value, account_id: i32, id: i32, gmail_id: &str) -> Fetche
 }
 
 #[instrument(target = "worker", skip(token, gmail_id), fields(account_id, email_id = id))]
-async fn fetch_one(token: &str, account_id: i32, id: i32, gmail_id: &str) -> Result<FetchedBody> {
+pub(crate) async fn fetch_one(
+    token: &str,
+    account_id: i32,
+    id: i32,
+    gmail_id: &str,
+) -> Result<FetchedBody> {
     let url = format!(
         "{}/gmail/v1/users/me/messages/{}?format=full",
         crate::external::gmail_api_base(),
         gmail_id
     );
 
-    let res: Value = HTTP_CLIENT
-        .get(&url)
-        .bearer_auth(token)
-        .send()
-        .await?
-        .json()
-        .await?;
+    let response = HTTP_CLIENT.get(&url).bearer_auth(token).send().await?;
+    let status = response.status();
+    // A Gmail error (429 when two mailboxes on one address fetch at once, 401,
+    // 5xx) has no payload or snippet: storing it would save "" as the body and
+    // mark the row done for good. Fail instead, so the row stays pending and
+    // the next tick retries. Only a 404 (message deleted at Gmail) is stored
+    // as empty, or it would be retried forever and crowd out the batch.
+    if !status.is_success() && status != reqwest::StatusCode::NOT_FOUND {
+        anyhow::bail!("gmail messages.get returned {status}");
+    }
+    let res: Value = response.json().await?;
 
     Ok(fetched_body(&res, account_id, id, gmail_id))
 }

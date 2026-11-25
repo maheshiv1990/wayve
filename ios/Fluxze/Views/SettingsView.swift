@@ -111,7 +111,7 @@ private struct ConnectedMailboxesSection: View {
                 Text(errorMessage).foregroundStyle(.red)
             }
         }
-        .task { if !store.hasLoaded { await store.load() } }
+        .task { if !store.hasLoaded, !store.isLoading { await store.load() } }
         .confirmationDialog(
             "Remove \(pending?.email ?? "this mailbox")?",
             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),

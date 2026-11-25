@@ -61,6 +61,9 @@ final class EmailTests: XCTestCase {
         XCTAssertTrue(EmailsStore.canDisconnect(own))
         XCTAssertTrue(EmailsStore.canDisconnect(unknown))
         XCTAssertFalse(EmailsStore.canDisconnect(shared))
+        var primary = own
+        primary.isPrimary = true
+        XCTAssertFalse(EmailsStore.canDisconnect(primary), "the primary email is never removable")
     }
 
     func testOnlyPersonalAccountsAddMailboxesAndAllMailboxesIsTheDefault() {

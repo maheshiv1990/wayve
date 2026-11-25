@@ -200,6 +200,71 @@ fixing. Remove a row only when its fix is merged **and deployed**.
 | ID | What the owner must check |
 |---|---|
 | 6.4.1 | DNS: `rwayve.maheshg.me`, `status.rwayve.maheshg.me`, `maheshg.me`, `fluxze.com`, `www.hadalspace.com` point only at resources you own; the S3 bucket `fluxze-desktop-downloads` (desktop auto-update feed) must never be deleted. |
-| 2.3.1, 3.2.2, 3.1.3 | Production values of `AUTH_COOKIE_SECURE`, `RWAYVE_ENV`, `MICROSOFT_AUTHORITY`, `GITHUB_WEBHOOK_SECRET`. |
+| 2.3.1, 3.2.2, 3.1.3 | ✔ Checked on the prod container 2026-11-25: `AUTH_COOKIE_SECURE=true`, `RWAYVE_ENV=production`, `MICROSOFT_AUTHORITY=…/consumers`, `GITHUB_WEBHOOK_SECRET` set (64 chars), `MCP_ALLOW_PRIVATE_HOSTS` unset. Re-check after any env change. |
 | 6.7.1 | The historical Zoom, Google and Outlook credentials in git history were really rotated. |
-| 4.1.1, 4.1.2 | Qualys SSL Labs grade B or higher for every public hostname (the lab asks for this report). |
+| 4.1.1, 4.1.2 | Qualys SSL Labs grade B or higher for every public hostname (the lab asks for this report). Live check 2026-11-25: TLS 1.2/1.3 only, Let's Encrypt cert valid to 2027-02-22 covering all four names, HSTS 1 y, CSP with `frame-ancestors 'none'`, nosniff; TLS 1.2 still offers CBC-SHA suites (see below). |
+
+## Email surface validation (2026-11-25)
+
+Scope: the Gmail/Outlook/IMAP mailbox product only (`email/**`, email, account,
+mailbox-connect and shared-inbox routes, the auth/RLS plumbing they use, the web
+Emails pages and mailbox settings, the iOS email views). Audited read-only against
+`main` @ `89b17993`, which is what production runs, plus live probes of
+hadalspace.com and the prod container. Rows above that this re-checked keep their
+status unless noted here.
+
+### Scorecard (email surface)
+
+| Chapter | Pass | Partial | Fail | N/A |
+|---|---|---|---|---|
+| 1 Authentication | 1.1.2, 1.2.1, 1.3.3 | 1.3.1, 1.3.2, 1.3.4 | 1.1.1 | 1.1.3 |
+| 2 Sessions | 2.2.3, 2.3.3 | 2.2.2, 2.3.1, 2.3.2, 2.3.4, 2.4.1 | 2.1.1, 2.2.1 | — |
+| 3 Access control | 3.1.6, 3.2.1 | 3.1.1, 3.1.2, 3.1.4, 3.1.5 | 3.1.3, 3.2.2, 3.3.1 | — |
+| 4 Communications | 4.1.2 | 4.1.1, 4.1.3, 4.1.4 | — | — |
+| 5 Data validation | 5.1.2, 5.1.3, 5.1.4, 5.1.6, 5.1.8, 5.1.9, 5.1.10 | 5.1.1, 5.1.7, 5.2.1 | 5.1.5 | — |
+| 6 Configuration | 6.3.1 | 6.2.1, 6.6.1, 6.7.1 | 6.1.1, 6.5.1 | 6.4.1 (DNS, owner check) |
+| **Total (48)** | **16** | **21** | **9** | **2** |
+
+Re-checks of rows above: encoded-path rate-limit bypass and nginx `dry_run`
+**fixed and live** (running nginx has both `limit_req` zones, no `dry_run`);
+missing-membership → Owner **fixed** (now Guest); Gmail push fail-open **fixed**
+(503 when unset). **Still open:** 3.3.1 — no TOTP in `main` (`feat/admin-totp-mfa`
+is not merged, so the ✔ above does not describe production); 6.1.1 — `cargo audit`
+still 33 advisories, email-relevant: lettre 0.11.22 (SMTP command injection,
+STARTTLS injection, misrouted quoted local parts), actix-http 3.12.1 / actix-web
+4.13.0 (smuggling, decompression DoS), rustls 0.23.40, h2; `cargo deny`
+licenses/bans/sources pass; `npm audit` 0 high/critical; gitleaks 5 history / 3
+tree hits, all test fixtures.
+
+### New gaps — email surface
+
+| ID | Sev | Gap | Where | Fix |
+|---|---|---|---|---|
+| 3.1.1, 3.1.2 | P1 | ✔ `POST /api/emails/internal` accepts any `recipient_user_ids` with no tenant/contact check and stores recipients' addresses on the sender's Sent copy: any account can spam every user in every tenant and dump the user directory. | `email/send.rs:395,454,521-534` | Restrict recipients to tenant/known contacts; don't store addresses on the Sent copy. |
+| 3.1.3, 3.1.4 | P1 | ✔ Shared-inbox access never checks `is_shared`; `PATCH {is_shared:false}` keeps members, who keep reading and sending as the owner. | `email/shared_inbox.rs:57-77`, `email/repo.rs:279-288`, `email/account.rs:136-146`, `body_handlers.rs:125`, RLS `init.sql:3072,3084,3116,3126` | `AND a.is_shared` in every member branch and policy; delete members in the same tx as unshare. |
+| 3.2.2 | P1 | ✔ Microsoft sign-in matches existing `auth_provider='google'` users by email (cross-provider takeover); identity not keyed on `tid`+`oid`. Prod pins `consumers`, which limits but doesn't close it. | `email/outlook_oauth.rs:383,470-479` | Match only `microsoft` rows keyed on `tid`+`oid`. |
+| 3.2.2 | P1 | ✔ Google sign-in ignores `verified_email` and keys identity on email, not `sub`. | `email/oauth_flow.rs:389,402-424` | Require `verified_email`; key on `sub`. |
+| 3.2.2 | P1 | Login CSRF defeats the pending-grant confirm: an attacker signs the victim's browser into the attacker's account, the victim connects Gmail, the grant confirms into the attacker's account. No PKCE. | `email/oauth_flow.rs:279-570`, `email/outlook_oauth.rs:172`, `email/pending_grant.rs:115` | Pre-auth nonce cookie bound to the state row; PKCE. |
+| 5.1.5, 1.1.1 | P1 | IMAP/SMTP host+port unchecked: SSRF/port scan into the VPC and metadata service; `imap/test-login` is an unlimited password oracle against any IMAP server; SMTP errors echoed. | `email/imap_routes.rs:108-134`, `email/imap.rs:84-122,302-335` | Private-IP guard (`mcp::client::is_blocked_ip`) at save and connect; per-user/IP limit; generic errors. |
+| 4.1.4 | P1 | Email `sender`/`receiver` still written in plaintext beside their ciphertext (confirmed in prod data). | `email/repo.rs:1329-1330,1387-1388,1647-1648,1680-1681` | Bind NULL, null on conflict, backfill, drop plaintext readers. |
+| 2.2.1 | P1 | Deleting a user cascades `email_accounts` (prod FK) but never revokes the Google grant; the primary mailbox can't be disconnected at all, so its grant can never be revoked from the app. | `routes/user/organizations.rs:1088-1095`, `routes/account.rs:79-96` | Call `revoke_after_mailbox_delete` on every user-delete path; allow primary disconnect after re-auth. |
+| 2.2.3 | P1 | `POST /api/session/mode` re-mints a fresh 24 h JWT for any session, so a stolen token never expires. | `routes/auth.rs:545-572` | Carry the original `exp` forward. |
+| 3.1.1, 2.3.4 | P1 | Embed-token scopes are never checked; any embed token reads `/api/emails*` bodies and attachments. | `embed/middleware.rs:134`, `wayve-security/src/jwt.rs:186-192` | Check `required_scope(method, path)` against token scopes. |
+| 1.3.4, 4.1.3 | P1 | Secure-message passphrase brute-forceable offline (ciphertext + salt public to link holders, 6-char min client-only, server PBKDF2 floor 100k, no ceiling → recipient DoS). | `email/secure.rs:82,196-240`, `frontend/src/emails/secureSend.ts:68` | Clamp 600k–2M; ≥12-char or generated passphrase; shorter TTL. |
+| 6.5.1 | P1 | ✔ Secure-message bearer token logged in clear on a failed revoke. | `email/secure.rs:269` | Log a hash prefix. |
+| 6.5.1, 2.1.1 | P1 | Default root span and nginx `combined` log full URLs: Gmail push `?token=`, OAuth `code`/`state`, `/api/secure-messages/{token}`. Secure tokens stored unhashed. | `main.rs:109`, `infra/nginx/nginx.prod.conf.template:10`, `email/secure.rs:201,226,263` | Route-only root span; nginx `log_format` with `$uri`; hash tokens at rest; Pub/Sub OIDC push auth. |
+| 6.6.1 | P1 | Session expiry keeps the private key that decrypts mail; `rwayve.emailAccountNames` (not per user) never cleared. | `frontend/src/auth/AuthContext.tsx:614-631`, `frontend/src/emails/Emails.tsx:42,816` | Clear keys and mailbox caches on expiry and logout. |
+| 3.1.4 | P2 | Body cache serves plaintext for 5 min after a shared-inbox member is removed. | `email/body_handlers.rs:20-21,101-105` | Re-check access before serving cache. |
+| 3.1.4 | P1 | RLS is barely engaged on email: the app pool is superuser and only 4 email files use `with_rls_user_tx`; the rest rely on hand-written `WHERE`. | `db.rs:41-45`, `email/**` | Run email handlers in `with_rls_user_tx` or connect as a non-superuser role. |
+| 2.3.3, 3.1.1 | P2 | API-key `email:send` also allows `DELETE /api/accounts/{id}` (revokes the Google grant). | `wayve-security/src/api_key.rs:129-135` | Separate `email:manage` scope. |
+| 3.1.2 | P2 | Shared-inbox `assignee_id` unvalidated; 404 vs 403 leaks email-id existence. | `email/shared_inbox.rs:166-175`, `routes/shared_inbox.rs:403-418` | Assignee must be owner/member; 404 both. |
+| 3.1.3 | P2 | `account_may_attach_mailbox` allows when the user row is missing; guests/deprovisioned users can connect mailboxes. | `email/account.rs:330-331`, `email/oauth_flow.rs:25` | Deny on missing row; check active status. |
+| 3.1.5 | P2 | No Origin check on cookie writes; `GET /emails/{id}/body` and `/thread` write state. | `email/body_handlers.rs:334`, middleware | Origin check on unsafe methods; move writes off GET. |
+| 4.1.1 | P2 | TLS 1.2 cipher list not pinned (CBC-SHA offered); www server block lacks HSTS; iOS release plist has `NSAllowsLocalNetworking`. | `infra/nginx/nginx.prod.conf.template:94-95,357-365`, `ios/Fluxze/Info.plist:27-31` | AEAD-only `ssl_ciphers`; HSTS on www; Debug-only ATS key. |
+| 4.1.3 | P2 | Gmail push secret compared with `!=`, no length floor, no `limit_req` on `/gmail/`. | `email/gmail_push.rs:143-149`, `wayve-server/src/config.rs:274-276` | Constant-time compare, ≥32-byte floor, nginx limit. |
+| 5.1.7 | P2 | iOS email WebView loads unsanitized HTML and allows non-tap navigations (`meta refresh`, form submit) → in-app phishing page. | `ios/Fluxze/Views/EmailDetailView.swift:406,484-494` | Allow only the initial load; strip `meta`/`form`/`iframe`; open only http(s)/mailto. |
+| 6.2.1 | P2 | Raw internal error strings returned from email handlers. | `email/provider.rs:877,985`, `email/imap.rs:313,326,335`, `email/send.rs:635`, `email/body_handlers.rs:348` | Generic message; log details. |
+| 5.1.1 | P2 | `connect_return.rs` hand-parses the query string. | `email/connect_return.rs:20-24` | `web::Query<…>`. |
+
+Items marked ✔ were re-read in the deployed code by hand on 2026-11-25; the rest
+come from the audit and should be confirmed while fixing.
