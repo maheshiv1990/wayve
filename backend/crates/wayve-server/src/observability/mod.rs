@@ -1,2 +1,2 @@
+pub mod root_span;
 pub mod tracing;
-// pub mod tracing_root; // disabled while tracing-actix-web is unused

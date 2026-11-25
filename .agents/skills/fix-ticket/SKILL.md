@@ -37,6 +37,9 @@ example (inspect that commit's diff to see the pattern), not a literal copy.
 ## Constraints
 
 - Stay in scope: fix only what the ticket describes; don't refactor unrelated code.
+- **CASA compliance is mandatory.** Check the fix against `docs/security/casa.md`
+  and never introduce a violation or weaken an existing security control. If the
+  ticket cannot be fixed without one, stop and explain which requirement blocks it.
 - Follow the repo's Conventional Commits (`fix(scope): summary`); **no**
   `Co-Authored-By` trailer (see `CLAUDE.md`).
 - Do not edit `infra/postgres/init.sql` schema unless the ticket truly requires it.
