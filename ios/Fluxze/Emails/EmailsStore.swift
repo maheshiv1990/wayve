@@ -275,9 +275,15 @@ final class EmailsStore: ObservableObject {
 
     /// The user's own mailboxes can be removed here; an inbox someone shared
     /// with them can't (its owner manages it), and neither can the account's
-    /// primary email.
-    static func canDisconnect(_ account: MailAccount) -> Bool {
-        account.isShared != true && account.isPrimary != true
+    /// primary email. The server flags `is_primary` for personal accounts only,
+    /// so the mailbox at the user's own sign-in address counts as primary too,
+    /// for every account type.
+    static func canDisconnect(_ account: MailAccount, signInEmail: String? = nil) -> Bool {
+        if account.isShared == true || account.isPrimary == true { return false }
+        if let signInEmail, account.email.caseInsensitiveCompare(signInEmail) == .orderedSame {
+            return false
+        }
+        return true
     }
 
     /// Lists one mailbox's mail, or every mailbox's with nil. A label belongs to
