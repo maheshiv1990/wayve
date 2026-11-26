@@ -112,7 +112,11 @@ where
             let pool = pool.get_ref().clone();
 
             let method = req.method().as_str().to_string();
-            let path = req.path().to_string();
+            // The path the router matches (percent-decoded), not the raw one:
+            // judged raw, `/api/me/%62asic-key` got `/api/me`'s profile:read
+            // scope yet reached the basic-key handler (CASA 3.1.1, 3.1.2).
+            // Same reason as `routed_path` in the rate limiter.
+            let path = req.match_info().as_str().to_string();
             let ip = crate::client_ip::client_ip(req.request());
 
             let make_entry = |api_key_id: Option<i32>,
@@ -246,5 +250,84 @@ where
             );
             Ok(res.map_into_left_body())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ApiKeyMiddleware;
+    use crate::cache::Cache;
+    use crate::test_support::{insert_local_user, random_email, test_pool};
+    use actix_web::{App, HttpResponse, http::StatusCode, test as actix_test, web};
+    use wayve_security::api_key::hash_api_key;
+
+    async fn ok() -> HttpResponse {
+        HttpResponse::Ok().finish()
+    }
+
+    /// The scope is judged on the path the router matches. Actix routes on the
+    /// percent-decoded path, so `/api/me/%62asic-key` reaches the basic-key
+    /// handler; judging the raw path gave it `/api/me`'s `profile:read` scope
+    /// and let a profile-read key fetch the user's decrypted private key.
+    #[actix_web::test]
+    #[serial_test::serial]
+    async fn encoded_key_material_path_is_denied_like_the_plain_one() {
+        let pool = test_pool().await;
+        let user_id = insert_local_user(&pool, &random_email(), "password123").await;
+        let raw = format!("wv_sk_scope_decode_test_{}", uuid::Uuid::new_v4().simple());
+        sqlx::query(
+            "INSERT INTO api_keys
+                 (user_id, name, key_hash, key_preview, key_type, scopes,
+                  expires_at, rate_limit_per_min)
+             VALUES ($1, 'scope decode test', $2, 'wv_sk_..._test', 'external',
+                     ARRAY['profile:read'], NOW() + INTERVAL '1 hour', 120)",
+        )
+        .bind(user_id)
+        .bind(hash_api_key(&raw))
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|e| panic!("insert test key: {e}"));
+
+        let app = actix_test::init_service(
+            App::new()
+                .wrap(ApiKeyMiddleware)
+                .app_data(web::Data::new(pool.clone()))
+                .app_data(web::Data::new(None::<Cache>))
+                .route("/api/me", web::get().to(ok))
+                .route("/api/me/basic-key", web::get().to(ok))
+                .route("/api/me/wrapped-key", web::get().to(ok)),
+        )
+        .await;
+
+        let status = |uri: &'static str| {
+            let raw = raw.clone();
+            let app = &app;
+            async move {
+                actix_test::call_service(
+                    app,
+                    actix_test::TestRequest::get()
+                        .uri(uri)
+                        .insert_header(("X-API-KEY", raw))
+                        .to_request(),
+                )
+                .await
+                .status()
+            }
+        };
+
+        assert_eq!(status("/api/me").await, StatusCode::OK, "in-scope route");
+        for uri in [
+            "/api/me/basic-key",
+            "/api/me/%62asic-key",
+            "/api/me/basic%2Dkey",
+            "/api/%6De/basic-key",
+            "/api/me/%77rapped-key",
+        ] {
+            assert_eq!(
+                status(uri).await,
+                StatusCode::FORBIDDEN,
+                "{uri} must be out of scope for a profile:read key"
+            );
+        }
     }
 }
