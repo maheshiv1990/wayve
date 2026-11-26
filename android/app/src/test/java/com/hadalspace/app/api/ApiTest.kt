@@ -60,6 +60,30 @@ class ApiTest {
     }
 
     @Test
+    fun endingASessionPostsLogoutWithThatToken() = runTest {
+        api.token = null // already signed out locally
+        server.enqueue(MockResponse().setBody("""{"message":"Logged out"}"""))
+
+        api.endSession("jwt-old")
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/logout", request.path)
+        assertEquals("Bearer jwt-old", request.getHeader("Authorization"))
+    }
+
+    @Test
+    fun endingASessionIgnoresFailuresAndNeverSignsOutAgain() = runTest {
+        var signedOut = false
+        api.onUnauthorized = { signedOut = true }
+        server.enqueue(MockResponse().setResponseCode(401))
+        api.endSession("jwt-old")
+        // Nothing listens on port 1: offline, and still no throw.
+        ApiClient("http://127.0.0.1:1", token = null).endSession("jwt-old")
+        assertFalse(signedOut)
+    }
+
+    @Test
     fun a401WithATokenSignsOut() = runTest {
         var signedOut = false
         api.onUnauthorized = { signedOut = true }

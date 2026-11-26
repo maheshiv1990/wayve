@@ -442,6 +442,22 @@ pub async fn ensure_email_schema(pool: &PgPool) {
         "ALTER TABLE users ADD CONSTRAINT users_auth_scheme_check \
          CHECK (auth_scheme IN (1, 2))",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_salt TEXT",
+        // Session revocation (see init.sql, `session_revocation.rs`). The
+        // revocation middleware reads these on every signed-in request and fails
+        // closed, so an existing deployment needs them before the new binary
+        // serves a request or every session would read as revoked.
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_valid_after TIMESTAMPTZ",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS session_keep_jti TEXT",
+        "CREATE TABLE IF NOT EXISTS revoked_sessions (
+            jti TEXT PRIMARY KEY,
+            user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            expires_at TIMESTAMPTZ NOT NULL,
+            revoked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_revoked_sessions_expires \
+         ON revoked_sessions (expires_at)",
+        "CREATE INDEX IF NOT EXISTS idx_revoked_sessions_user \
+         ON revoked_sessions (user_id)",
         // Sprint length for the user-stories burnup. /api/me selects this via the
         // org join, so an existing deployment on the new binary needs the column
         // or every org member's /api/me 500s — same logout-on-refresh failure as

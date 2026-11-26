@@ -47,6 +47,7 @@ mod routes;
 mod routing;
 mod scheduler;
 mod scim;
+mod session_revocation;
 mod slack_oauth;
 mod startup;
 mod storage;
@@ -75,6 +76,7 @@ use crate::config::{RuntimeRole, listen_port};
 use crate::middleware::activity_log::ActivityLogMiddleware;
 use crate::middleware::api_key::ApiKeyMiddleware;
 use crate::middleware::rate_limit::RateLimitMiddleware;
+use crate::middleware::session_revocation::SessionRevocationMiddleware;
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -116,6 +118,9 @@ async fn main() -> std::io::Result<()> {
             // request, after ApiKeyMiddleware has injected its principal, so the
             // order between these two doesn't matter.
             .wrap(ApiKeyMiddleware)
+            // Marks a revoked session token so `get_user_id_from_request` treats
+            // the request as signed out (logout, password change, deprovision).
+            .wrap(SessionRevocationMiddleware)
             .wrap(ActivityLogMiddleware)
             .wrap(embed::middleware::EmbedMiddleware)
             .wrap(RateLimitMiddleware)

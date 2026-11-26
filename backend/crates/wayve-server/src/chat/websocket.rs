@@ -28,6 +28,24 @@ static SESSIONS: Lazy<SessionRegistry<ChatSession>> = Lazy::new(SessionRegistry:
 #[rtype(result = "()")]
 pub struct WsMessage(pub String);
 
+/// Closes a socket whose session was revoked (see `crate::session_revocation`):
+/// every socket of the user when `jti` is `None`, else only those opened with
+/// that session's token.
+#[derive(ActixMessage)]
+#[rtype(result = "()")]
+pub struct CloseRevoked {
+    pub jti: Option<String>,
+}
+
+/// Close the user's chat sockets on this instance: all, or one session's.
+pub fn close_user_local(user_id: i32, jti: Option<&str>) {
+    for addr in SESSIONS.addrs(user_id) {
+        addr.do_send(CloseRevoked {
+            jti: jti.map(str::to_string),
+        });
+    }
+}
+
 /// Redis pub/sub channel for a user's realtime frames. `chat::pubsub` PSUBSCRIBEs
 /// `ws:user:*`, which is what makes chat work across backend instances.
 pub fn user_channel(user_id: i32) -> String {
@@ -216,6 +234,9 @@ pub struct ChatSession {
     pub last_seen: Instant,
     // This connection's registry id, set on start. A user may hold several.
     pub conn_id: ConnId,
+    // The `jti` of the token this socket opened with, so logging out that one
+    // session closes it. None for a token minted before revocation existed.
+    pub jti: Option<String>,
 }
 
 #[instrument(target = "ws", skip(req, stream, pool, cache, query))]
@@ -233,8 +254,7 @@ pub async fn chat_ws(
             .token
             .clone()
             .filter(|token| !token.trim().is_empty())
-            .and_then(|token| wayve_security::jwt::decode_jwt(&token))
-            .map(|claims| claims.sub)
+            .and_then(|token| wayve_security::jwt::user_id_from_query_token(&req, &token))
     }) {
         Some(id) => id,
         None => {
@@ -242,6 +262,8 @@ pub async fn chat_ws(
             return Ok(HttpResponse::Unauthorized().body("Missing or invalid credentials"));
         }
     };
+
+    let jti = wayve_security::jwt::session_jti(&req, user_id, query.token.as_deref());
 
     // Resolved here because the actor cannot await.
     let uses_standard_encryption =
@@ -265,6 +287,7 @@ pub async fn chat_ws(
             sender_name,
             last_seen: Instant::now(),
             conn_id: 0,
+            jti,
         },
         &req,
         stream,
@@ -330,6 +353,19 @@ impl Handler<WsMessage> for ChatSession {
 
     fn handle(&mut self, msg: WsMessage, ctx: &mut Self::Context) {
         ctx.text(msg.0);
+    }
+}
+
+impl Handler<CloseRevoked> for ChatSession {
+    type Result = ();
+
+    fn handle(&mut self, msg: CloseRevoked, ctx: &mut Self::Context) {
+        if !crate::session_revocation::close_applies(self.jti.as_deref(), msg.jti.as_deref()) {
+            return;
+        }
+        info!(target: "ws", user_id = self.user_id, "chat WS closed: session revoked");
+        ctx.close(Some((ws::CloseCode::Policy, "session revoked").into()));
+        ctx.stop();
     }
 }
 

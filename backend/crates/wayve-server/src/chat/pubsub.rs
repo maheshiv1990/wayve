@@ -22,6 +22,7 @@ use super::websocket::{deliver_channel_local, deliver_local, parse_channel_frame
 
 const USER_PATTERN: &str = "ws:user:*";
 const CHANNEL_PATTERN: &str = "ws:channel:*";
+const REVOKE_PATTERN: &str = crate::session_revocation::REVOKE_PATTERN;
 
 /// Run forever, reconnecting with a short backoff if the pub/sub connection
 /// drops.
@@ -40,9 +41,10 @@ async fn subscribe_loop() -> redis::RedisResult<()> {
     let mut pubsub = client.get_async_pubsub().await?;
     pubsub.psubscribe(USER_PATTERN).await?;
     pubsub.psubscribe(CHANNEL_PATTERN).await?;
+    pubsub.psubscribe(REVOKE_PATTERN).await?;
     info!(
         target: "ws",
-        patterns = ?[USER_PATTERN, CHANNEL_PATTERN],
+        patterns = ?[USER_PATTERN, CHANNEL_PATTERN, REVOKE_PATTERN],
         "ws pubsub subscriber connected"
     );
 
@@ -67,6 +69,12 @@ fn route(topic: &str, payload: String) {
     if let Some(id) = topic.strip_prefix("ws:user:") {
         if let Ok(user_id) = id.parse::<i32>() {
             deliver_local(user_id, payload);
+        }
+    } else if let Some(id) = topic.strip_prefix("ws:revoke:") {
+        // A user's sessions were all revoked: close their sockets here.
+        if let Ok(user_id) = id.parse::<i32>() {
+            let jti = Some(payload.as_str()).filter(|jti| !jti.is_empty());
+            crate::session_revocation::close_local_sockets(user_id, jti);
         }
     } else if topic.starts_with("ws:channel:") {
         match parse_channel_frame(&payload) {

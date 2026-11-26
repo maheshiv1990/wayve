@@ -67,6 +67,17 @@ class AppState(application: Application) : AndroidViewModel(application) {
         loadMe()
     }
 
+    /**
+     * The Sign out button: signs out here at once, then ends the session on the
+     * server in the background so the token can't be used again. A plain
+     * [signOut] (expired session, deleted account) has nothing left to end.
+     */
+    fun logOut() {
+        val token = api.token
+        signOut()
+        if (token != null) viewModelScope.launch { api.endSession(token) }
+    }
+
     fun signOut(notice: String? = null) {
         tokens.delete()
         // The end-to-end key leaves with the session.

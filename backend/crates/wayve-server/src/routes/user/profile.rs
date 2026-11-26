@@ -509,8 +509,13 @@ pub async fn change_password(
 
     let cred = store_credential(data.new_credential.as_ref(), data.new_password.as_deref()).await?;
 
+    // Every other session ends with the old password; this one stays signed in.
+    let current_jti = wayve_security::jwt::session_claims(&req).and_then(|claims| claims.jti);
+
     let mut tx = pool.get_ref().begin().await?;
     set_user_credential(&mut *tx, user_id, &cred).await?;
+    crate::session_revocation::revoke_all_sessions(&mut *tx, user_id, current_jti.as_deref())
+        .await?;
     if let Some(wrap) = &data.new_login_wrap {
         sqlx::query(
             "INSERT INTO member_login_wrapped_keys (user_id, iv, ct, salt, iterations)
@@ -531,6 +536,8 @@ pub async fn change_password(
         .await?;
     }
     tx.commit().await?;
+    // Sockets authenticate once, when they open; this device's reconnect.
+    crate::session_revocation::close_sockets(&req, user_id).await;
 
     // `has_password` is part of the cached profile; refresh it so the form
     // switches to "change password" (with the current-password field) at once.

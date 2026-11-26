@@ -12,6 +12,38 @@ use crate::models::callmodel::SignalMessage;
 
 static SESSIONS: Lazy<SessionRegistry<CallSession>> = Lazy::new(SessionRegistry::new);
 
+/// Closes a call socket whose session was revoked (see
+/// `crate::session_revocation`): every socket of the user when `jti` is `None`,
+/// else only those opened with that session's token. Stopping runs the usual
+/// disconnect cleanup, which ends any call in progress.
+#[derive(Message)]
+#[rtype(result = "()")]
+pub struct CloseRevoked {
+    pub jti: Option<String>,
+}
+
+/// Close the user's call sockets on this instance: all, or one session's.
+pub fn close_user_local(user_id: i32, jti: Option<&str>) {
+    for addr in SESSIONS.addrs(user_id) {
+        addr.do_send(CloseRevoked {
+            jti: jti.map(str::to_string),
+        });
+    }
+}
+
+impl Handler<CloseRevoked> for CallSession {
+    type Result = ();
+
+    fn handle(&mut self, msg: CloseRevoked, ctx: &mut Self::Context) {
+        if !crate::session_revocation::close_applies(self.jti.as_deref(), msg.jti.as_deref()) {
+            return;
+        }
+        info!(target: "ws", user_id = self.user_id, "call WS closed: session revoked");
+        ctx.close(Some((ws::CloseCode::Policy, "session revoked").into()));
+        ctx.stop();
+    }
+}
+
 // Same liveness scheme as chat: a server ping every HEARTBEAT_INTERVAL, and a
 // socket silent past CLIENT_TIMEOUT is dropped as dead. Without it a vanished
 // client lingered until nginx's 1h proxy_read_timeout.
@@ -353,6 +385,9 @@ pub struct CallSession {
     pub conn_id: ConnId,
     // Drives dead-client detection.
     pub last_seen: Instant,
+    // The `jti` of the token this socket opened with, so logging out that one
+    // session closes it. None for a token minted before revocation existed.
+    pub jti: Option<String>,
 }
 
 impl Actor for CallSession {
@@ -525,8 +560,7 @@ pub async fn call_ws(
             .get("token")
             .cloned()
             .filter(|token| !token.trim().is_empty())
-            .and_then(|token| wayve_security::jwt::decode_jwt(&token))
-            .map(|claims| claims.sub)
+            .and_then(|token| wayve_security::jwt::user_id_from_query_token(&req, &token))
     }) {
         Some(id) => id,
         None => {
@@ -560,6 +594,11 @@ pub async fn call_ws(
             pool: pool.get_ref().clone(),
             conn_id: 0,
             last_seen: Instant::now(),
+            jti: wayve_security::jwt::session_jti(
+                &req,
+                user_id,
+                query.get("token").map(String::as_str),
+            ),
         },
         &req,
         stream,

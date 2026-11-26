@@ -12,10 +12,12 @@ use crate::routes::auth_scheme::{
     DerivedCredential, SCHEME_AUTH_KEY, precheck_new_credential, set_user_credential,
     store_credential, validate_derived,
 };
+use crate::session_revocation;
 use rand::RngCore;
 use tracing::{error, info, instrument, warn};
 use wayve_security::jwt::{
     SessionMode, auth_cookie, create_jwt_with_mode, expired_auth_cookie, get_user_id_from_request,
+    session_claims,
 };
 use wayve_security::password::verify_password;
 use wayve_security::rbac;
@@ -468,6 +470,17 @@ async fn upgrade_to_auth_key(pool: &PgPool, user_id: i32, upgrade: &DerivedCrede
 #[post("/logout")]
 #[instrument(target = "auth", skip(req, pool))]
 pub async fn logout(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
+    // The session itself ends on the server, so a copy held anywhere else
+    // (another tab's Bearer header, a stolen copy) is signed out too.
+    if let Some(claims) = session_claims(&req) {
+        if let Err(e) = session_revocation::revoke_session(pool.get_ref(), &claims).await {
+            error!(target: "auth", user_id = claims.sub, error = %e, "logout: session revocation failed");
+            return HttpResponse::InternalServerError()
+                .json(serde_json::json!({ "message": "Could not sign out. Try again." }));
+        }
+        session_revocation::close_session_sockets(&req, &claims).await;
+    }
+
     // Best-effort audit: logout succeeds even without a resolvable identity.
     if let Some(user_id) = get_user_id_from_request(&req) {
         crate::audit::record_action(
@@ -486,6 +499,41 @@ pub async fn logout(req: HttpRequest, pool: web::Data<PgPool>) -> HttpResponse {
     HttpResponse::Ok()
         .cookie(expired_auth_cookie())
         .json(serde_json::json!({ "message": "Logged out" }))
+}
+
+/// Sign out everywhere: every session of the caller, on every device, including
+/// this one, stops working, and their open chat and call sockets close.
+#[post("/logout-all")]
+#[instrument(target = "auth", skip(req, pool))]
+pub async fn logout_all(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
+    // Only a signed-in session can end its user's sessions; an API key or embed
+    // token can't.
+    let Some(claims) = session_claims(&req) else {
+        return Ok(HttpResponse::Unauthorized()
+            .json(serde_json::json!({ "message": "Authentication required" })));
+    };
+    let user_id = claims.sub;
+
+    session_revocation::revoke_all_sessions(pool.get_ref(), user_id, None).await?;
+    session_revocation::close_sockets(&req, user_id).await;
+
+    crate::audit::record_action(
+        pool.get_ref(),
+        &req,
+        crate::audit::AuditEvent {
+            actor_user_id: user_id,
+            action: "logout_all",
+            resource_type: "session",
+            resource_id: None,
+            metadata: None,
+        },
+    )
+    .await;
+    info!(target: "auth", user_id, "signed out everywhere");
+
+    Ok(HttpResponse::Ok()
+        .cookie(expired_auth_cookie())
+        .json(serde_json::json!({ "message": "Signed out everywhere" })))
 }
 
 #[derive(Deserialize)]
@@ -513,6 +561,12 @@ pub async fn switch_session_mode(
             return Ok(HttpResponse::Unauthorized()
                 .json(serde_json::json!({ "message": "Authentication required" })));
         }
+    };
+    // A mode switch re-issues the caller's own session, so it needs one: an API
+    // key or embed principal has no session to switch.
+    let Some(current) = session_claims(&req).filter(|claims| claims.sub == user_id) else {
+        return Ok(HttpResponse::Unauthorized()
+            .json(serde_json::json!({ "message": "Authentication required" })));
     };
     let target = SessionMode::from_str(data.mode.trim());
 
@@ -543,13 +597,24 @@ pub async fn switch_session_mode(
         );
     };
 
+    // The new token keeps the current one's expiry. Re-minting a fresh 24 hours
+    // on every switch would let a session (or a stolen token) live forever.
+    let current_exp = chrono::DateTime::<chrono::Utc>::from_timestamp(current.exp as i64, 0);
+    let max_exp = match (current_exp, user.password_valid_until) {
+        (Some(exp), Some(until)) => Some(exp.min(until)),
+        (exp, until) => exp.or(until),
+    };
     let token = create_jwt_with_mode(
         user.id,
         user.email.clone(),
         user.account_type.clone(),
-        user.password_valid_until,
+        max_exp,
         target,
     );
+    // The old token is replaced, so it stops working, and so do sockets opened
+    // with it (the web app reconnects on the new cookie).
+    session_revocation::revoke_session(pool.get_ref(), &current).await?;
+    session_revocation::close_session_sockets(&req, &current).await;
 
     // The me/profile bodies depend on mode, so both variants must be cleared.
     crate::email::profile::invalidate_me_cache(user_id).await;
@@ -648,8 +713,12 @@ pub async fn forgot_password(
 }
 
 #[post("/reset-password")]
-#[instrument(target = "auth", skip(pool, data))]
-pub async fn reset_password(pool: web::Data<PgPool>, data: web::Json<ResetInput>) -> AppResult {
+#[instrument(target = "auth", skip(req, pool, data))]
+pub async fn reset_password(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    data: web::Json<ResetInput>,
+) -> AppResult {
     info!(target: "auth", "reset-password attempt");
 
     precheck_new_credential(data.new_credential.as_ref(), data.new_password.as_deref())?;
@@ -694,7 +763,12 @@ pub async fn reset_password(pool: web::Data<PgPool>, data: web::Json<ResetInput>
         .execute(&mut *tx)
         .await?;
 
+    // A reset is how someone takes back an account: every existing session,
+    // including one an attacker holds, ends with the old password.
+    session_revocation::revoke_all_sessions(&mut *tx, user_id, None).await?;
+
     tx.commit().await?;
+    session_revocation::close_sockets(&req, user_id).await;
 
     info!(target: "auth", user_id, "password reset successful");
     Ok(HttpResponse::Ok().json(serde_json::json!({ "message": "Password updated" })))
@@ -749,8 +823,9 @@ async fn derive_recovery_key(entropy: Vec<u8>) -> std::result::Result<[u8; 32], 
 }
 
 #[post("/auth/recover-with-mnemonic")]
-#[instrument(target = "auth", skip(pool, data), fields(email = %data.email))]
+#[instrument(target = "auth", skip(req, pool, data), fields(email = %data.email))]
 pub async fn recover_with_mnemonic(
+    req: HttpRequest,
     pool: web::Data<PgPool>,
     data: web::Json<RecoverWithMnemonicInput>,
 ) -> AppResult {
@@ -858,7 +933,12 @@ pub async fn recover_with_mnemonic(
     // The wrapped envelope is deliberately left untouched: the phrase keeps
     // wrapping the same private key, so existing E2E data stays unlockable.
     let cred = store_credential(data.new_credential.as_ref(), data.new_password.as_deref()).await?;
-    set_user_credential(pool.get_ref(), user_id, &cred).await?;
+    let mut tx = pool.get_ref().begin().await?;
+    set_user_credential(&mut *tx, user_id, &cred).await?;
+    // Same as an emailed reset: the old password's sessions all end.
+    session_revocation::revoke_all_sessions(&mut *tx, user_id, None).await?;
+    tx.commit().await?;
+    session_revocation::close_sockets(&req, user_id).await;
 
     info!(target: "auth", user_id, recovery_mode = %recovery_mode, "recover-with-mnemonic: password reset via recovery phrase");
 
@@ -1118,6 +1198,7 @@ pub fn routes(cfg: &mut actix_web::web::ServiceConfig) {
         .service(register_business)
         .service(login)
         .service(logout)
+        .service(logout_all)
         .service(switch_session_mode)
         .service(forgot_password)
         .service(reset_password)

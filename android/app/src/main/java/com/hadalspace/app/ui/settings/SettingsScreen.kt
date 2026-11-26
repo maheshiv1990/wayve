@@ -116,7 +116,7 @@ fun SettingsScreen(appState: AppState, onClose: () -> Unit) {
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-            TextButton(onClick = { appState.signOut() }, modifier = Modifier.fillMaxWidth()) { Text("Sign out") }
+            TextButton(onClick = { appState.logOut() }, modifier = Modifier.fillMaxWidth()) { Text("Sign out") }
             TextButton(
                 onClick = { confirmDelete = true },
                 enabled = !isDeleting,
