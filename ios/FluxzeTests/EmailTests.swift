@@ -66,6 +66,19 @@ final class EmailTests: XCTestCase {
         XCTAssertFalse(EmailsStore.canDisconnect(primary), "the primary email is never removable")
     }
 
+    /// The server flags is_primary only for personal accounts, so an org or
+    /// platform account's own sign-in mailbox is recognised by its address.
+    func testYourSignInMailboxHasNoRemove() {
+        let signIn = MailAccount(id: 1, email: "Mahesh@Fluxze.com", displayName: nil, unreadCount: 0,
+                                 isShared: false, sharedLabel: nil)
+        let extra = MailAccount(id: 2, email: "other@gmail.com", displayName: nil, unreadCount: 0,
+                                isShared: false, sharedLabel: nil)
+        XCTAssertFalse(EmailsStore.canDisconnect(signIn, signInEmail: "mahesh@fluxze.com"),
+                       "matched case-insensitively")
+        XCTAssertTrue(EmailsStore.canDisconnect(extra, signInEmail: "mahesh@fluxze.com"))
+        XCTAssertTrue(EmailsStore.canDisconnect(signIn), "unknown sign-in email: server flag decides")
+    }
+
     func testOnlyPersonalAccountsAddMailboxesAndAllMailboxesIsTheDefault() {
         let api = APIClient(baseURL: URL(string: "https://example.test")!)
         let personal = EmailsStore(api: api, userID: 1, canAddMailboxes: true)

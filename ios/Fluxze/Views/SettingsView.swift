@@ -62,8 +62,10 @@ struct SettingsView: View {
 }
 
 /// The mailboxes the user connected, each with a 🗑 to remove it from Hadal
-/// after a confirmation. Inboxes shared with the user have no 🗑.
+/// after a confirmation. Inboxes shared with the user, and the mailbox at the
+/// user's own sign-in address (the primary), have no 🗑.
 private struct ConnectedMailboxesSection: View {
+    @EnvironmentObject private var appState: AppState
     @ObservedObject var store: EmailsStore
     @State private var pending: MailAccount?
     @State private var removing: Int?
@@ -94,7 +96,7 @@ private struct ConnectedMailboxesSection: View {
                     Spacer(minLength: 8)
                     if removing == account.id {
                         ProgressView()
-                    } else if EmailsStore.canDisconnect(account) {
+                    } else if EmailsStore.canDisconnect(account, signInEmail: appState.me?.email) {
                         Button { pending = account } label: {
                             Image(systemName: "trash")
                                 .foregroundStyle(.red)
