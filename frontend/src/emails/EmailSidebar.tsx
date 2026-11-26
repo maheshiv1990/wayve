@@ -154,16 +154,6 @@ export const EmailSidebar: React.FC<EmailSidebarProps> = ({
       {showAccountManagement && (
         <div className="mail-section-header">
           <span className="mail-section-title">Accounts</span>
-          <button
-            type="button"
-            className="mail-section-action"
-            onClick={onRequestAddAccount}
-            aria-haspopup="dialog"
-            aria-label="Add account"
-            data-tooltip="Add account"
-          >
-            +
-          </button>
         </div>
       )}
 
