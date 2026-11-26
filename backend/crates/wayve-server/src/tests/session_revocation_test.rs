@@ -300,7 +300,18 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("revoke all: {e}"));
 
-        let resp = actix_test::call_service(&app, probe(token)).await;
+        let resp = actix_test::call_service(&app, probe(token.clone())).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // An encoded spelling of the path routes to the same handler and must
+        // be checked the same way.
+        let resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::get()
+                .uri(&format!("/%77s/probe?token={token}"))
+                .to_request(),
+        )
+        .await;
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
     }
 

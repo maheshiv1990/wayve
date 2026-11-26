@@ -3,7 +3,8 @@
 //! A JWT verifies on its signature and expiry alone, so without this a logged
 //! out, password-changed or deprovisioned session keeps working until `exp`.
 //! For every request carrying a session token (Bearer header or auth cookie,
-//! plus the `?token=` value on `/ws/` paths), this looks the token up in
+//! plus a `?token=` value, which the WebSocket endpoints accept), this looks the
+//! token up in
 //! `crate::session_revocation`. A revoked one gets a `RevokedToken` /
 //! `RevokedQueryToken` marker, and `get_user_id_from_request` /
 //! `user_id_from_query_token` then return `None`: the request is signed out.
@@ -88,15 +89,16 @@ struct WsTokenQuery {
 
 async fn mark_revoked_tokens(req: &mut ServiceRequest) {
     let primary = token_from_request(req.request());
-    let query = if req.path().starts_with("/ws/") {
-        req.extract::<web::Query<WsTokenQuery>>()
-            .await
-            .ok()
-            .and_then(|query| query.into_inner().token)
-            .filter(|token| !token.trim().is_empty())
-    } else {
-        None
-    };
+    // Checked on every path, not only `/ws/`: the router matches the decoded
+    // path, so `/%77s/chat` reaches the chat socket while `req.path()` doesn't
+    // start with `/ws/`. A value that isn't a session JWT fails verification
+    // without a database lookup.
+    let query = req
+        .extract::<web::Query<WsTokenQuery>>()
+        .await
+        .ok()
+        .and_then(|query| query.into_inner().token)
+        .filter(|token| !token.trim().is_empty());
     if primary.is_none() && query.is_none() {
         return;
     }
