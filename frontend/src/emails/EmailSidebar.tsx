@@ -199,30 +199,6 @@ export const EmailSidebar: React.FC<EmailSidebarProps> = ({
 
       {showAccountFilter && (
         <nav className="mail-filters" aria-label="Mail accounts">
-          <button
-            className={`filter-btn ${activeAccount === null ? "active" : ""}`}
-            onClick={() => setActiveAccount(null)}
-          >
-            <span className="filter-btn-label">🌐 All Accounts</span>
-            {(() => {
-              // Summed client-side from the counts /api/accounts already
-              // returns, so this needs no extra round-trip and stays in
-              // lock-step with each row's own pill below.
-              const total = accounts.reduce(
-                (sum, acc) => sum + (acc.unread_count ?? 0),
-                0
-              );
-              return total > 0 ? (
-                <span
-                  className="account-unread-count"
-                  aria-label={`${total} unread emails across all accounts`}
-                >
-                  {total}
-                </span>
-              ) : null;
-            })()}
-          </button>
-
           {accounts.map((acc) => {
             const isEditing = editingAccountId === acc.id;
             // A shared inbox prefers `shared_label`, since `display_name` is a
@@ -326,6 +302,17 @@ export const EmailSidebar: React.FC<EmailSidebarProps> = ({
               </div>
             );
           })}
+
+          {showAccountManagement && (
+            <button
+              type="button"
+              className="account-connect-btn"
+              onClick={onRequestAddAccount}
+              aria-haspopup="dialog"
+            >
+              <span aria-hidden="true">+</span> Connect another account
+            </button>
+          )}
         </nav>
       )}
 

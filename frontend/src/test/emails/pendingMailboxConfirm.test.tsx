@@ -49,7 +49,7 @@ describe("PendingMailboxConfirm", () => {
     expect(screen.getByText(/Gmail/)).toBeInTheDocument();
     expect(api.confirmPendingMailbox).not.toHaveBeenCalled();
 
-    await userEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await userEvent.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() => expect(props.onConnected).toHaveBeenCalled());
     expect(api.confirmPendingMailbox).toHaveBeenCalledWith("grant-123");
     expect(props.onDone).toHaveBeenCalled();
@@ -84,6 +84,6 @@ describe("PendingMailboxConfirm", () => {
       )
     );
     expect(props.onDone).toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
   });
 });

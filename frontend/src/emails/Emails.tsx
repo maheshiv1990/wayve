@@ -847,8 +847,8 @@ export default function Emails() {
   // account may connect its own mailbox, regardless of scope.
   const canConnectOwnMailbox = !!user;
   // With activeAccount = null the backend returns owned + shared-member + wayve
-  // mail, so every scope defaults to the unified inbox but can still drill into a
-  // single shared one.
+  // mail. Team scopes always use that unified inbox; personal users default to
+  // their primary mailbox (see below) and switch between accounts here.
   const showAccountFilter = displayedAccounts.length > 0 && !isTeamScope;
 
   // With no account list to switch back from, an organization or platform
@@ -857,19 +857,31 @@ export default function Emails() {
     if (isTeamScope && activeAccount !== null) setActiveAccount(null);
   }, [isTeamScope, activeAccount, setActiveAccount]);
 
-  // If a selected account disappears (e.g. a shared inbox is revoked), fall back
-  // to the unified view rather than jumping to some other mailbox.
+  // Personal users have no "All Accounts" view: they land on their primary
+  // mailbox (else the first one), and if the selected account disappears
+  // (e.g. a shared inbox is revoked) they fall back to it the same way.
+  // Organization and platform members stay on the unified inbox (above).
+  const defaultAccountId =
+    (displayedAccounts.find((account) => account.is_primary) ??
+      displayedAccounts[0])?.id ?? null;
   useEffect(() => {
     // Accounts start empty, which isn't the same as a revoked one: a reopened
     // email's mailbox must survive until the list has actually loaded.
-    if (activeAccount === null || !accountsLoaded) return;
-    const stillVisible = displayedAccounts.some(
-      (account) => account.id === activeAccount
-    );
-    if (!stillVisible) {
-      setActiveAccount(null);
+    if (isTeamScope || !accountsLoaded) return;
+    const stillVisible =
+      activeAccount !== null &&
+      displayedAccounts.some((account) => account.id === activeAccount);
+    if (!stillVisible && activeAccount !== defaultAccountId) {
+      setActiveAccount(defaultAccountId);
     }
-  }, [activeAccount, accountsLoaded, displayedAccounts, setActiveAccount]);
+  }, [
+    isTeamScope,
+    activeAccount,
+    accountsLoaded,
+    displayedAccounts,
+    defaultAccountId,
+    setActiveAccount,
+  ]);
 
   return (
     <div className="emails-root">

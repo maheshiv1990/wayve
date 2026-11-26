@@ -68,11 +68,11 @@ export default function PendingMailboxConfirm({
   }
 
   return (
-    <Modal isOpen={mailbox !== null} onClose={decline} title="Connect mailbox?">
+    <Modal isOpen={mailbox !== null} onClose={decline} title="Import mailbox?">
       {mailbox && (
         <div className="pending-mailbox-confirm">
           <p>
-            Connect <strong>{mailbox.email}</strong> (
+            Import <strong>{mailbox.email}</strong> (
             {providerLabel(mailbox.provider)}) to your Hadal account
             {accountEmail ? (
               <>
@@ -83,7 +83,7 @@ export default function PendingMailboxConfirm({
             ?
           </p>
           <p className="pending-mailbox-hint">
-            Only connect it if you started this yourself just now. Hadal will be
+            Only import it if you started this yourself just now. Hadal will be
             able to read, send and organize mail in this mailbox.
           </p>
           <div className="pending-mailbox-actions">
@@ -101,7 +101,7 @@ export default function PendingMailboxConfirm({
               onClick={() => void connect()}
               disabled={working}
             >
-              {working ? "Connecting…" : "Connect"}
+              {working ? "Importing…" : "Import"}
             </button>
           </div>
         </div>
