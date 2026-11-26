@@ -25,7 +25,9 @@ pub type EmailHeader = (
 );
 
 /// Stamps Gmail's authoritative INBOX unread count onto
-/// `email_accounts.provider_unread_count`. Without it the sidebar badge would
+/// `email_accounts.provider_unread_count`. It is the unread CONVERSATION count
+/// (`threadsUnread`), which is what Gmail's own inbox badge shows and what the
+/// inbox list (one row per conversation) displays. Without it the sidebar badge would
 /// only count locally-synced mail, so it would appear to climb as the user
 /// paginates older mail. Best-effort: a stale count beats failing the sync.
 pub async fn refresh_provider_unread_count(
@@ -49,7 +51,7 @@ pub async fn refresh_provider_unread_count(
     }
     let body: Value = res.json().await?;
     let unread = body
-        .get("messagesUnread")
+        .get("threadsUnread")
         .and_then(|v| {
             v.as_i64()
                 .or_else(|| v.as_str().and_then(|s| s.parse().ok()))

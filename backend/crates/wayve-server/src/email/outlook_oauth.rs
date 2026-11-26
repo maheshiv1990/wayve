@@ -362,7 +362,26 @@ pub(crate) async fn attach_outlook_mailbox(
         refresh_token: grant.refresh_token.clone(),
         expires_in: grant.expires_in,
     };
-    upsert_email_account(pool, grant.user_id, &grant.email, &tokens).await
+    let account_id = upsert_email_account(pool, grant.user_id, &grant.email, &tokens).await?;
+
+    // Stamp the inbox unread count before answering, so the badge is right on
+    // the first account fetch after Import rather than 0 until the first sync.
+    // Bounded and best-effort, like the Gmail path.
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        crate::email::outlook::refresh_outlook_unread_count(pool, account_id, &grant.access_token),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            warn!(target: "worker", user_id = grant.user_id, account_id, error = ?e, "initial unread count failed")
+        }
+        Err(_) => {
+            warn!(target: "worker", user_id = grant.user_id, account_id, "initial unread count timed out")
+        }
+    }
+    Ok(account_id)
 }
 
 async fn resolve_user_for_oauth(

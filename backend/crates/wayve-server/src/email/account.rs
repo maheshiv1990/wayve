@@ -221,7 +221,7 @@ pub async fn load_account_summaries_for_user(pool: &PgPool, user_id: i32) -> Res
           a.display_name,
           COALESCE(
             a.provider_unread_count::BIGINT,
-            COUNT(e.id) FILTER (
+            COUNT(DISTINCT COALESCE(e.thread_id, -e.id)) FILTER (
               WHERE e.is_read = false
                 AND lower(coalesce(e.sender, '')) NOT LIKE '%' || lower(a.email) || '%'
                 AND NOT ('SPAM' = ANY(e.labels))

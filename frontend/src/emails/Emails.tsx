@@ -23,6 +23,7 @@ import {
 import { useAuth } from "../auth/useAuth";
 import PendingMailboxConfirm from "./PendingMailboxConfirm";
 import { useEmailLiveRefresh } from "./useEmailLiveRefresh";
+import { EMAILS_UNREAD_CHANGED_EVENT } from "./useEmailsUnreadCount";
 import { useGlobalSearch } from "../search/SearchContext";
 import { useInSplitPane } from "../components/SplitPaneContext";
 import {
@@ -673,10 +674,15 @@ export default function Emails() {
       setRefreshTick((tick) => tick + 1);
       if (connectedTick === 0) window.history.replaceState({}, "", "/emails");
 
+      // The server imports the new mailbox's recent mail in the background, so
+      // keep refreshing the list AND every unread count (account pills, folder
+      // badges, header badge) until it has landed, not just the list.
       let attempts = 0;
       const poll = window.setInterval(() => {
         attempts += 1;
         setRefreshTick((tick) => tick + 1);
+        void fetchAccounts();
+        window.dispatchEvent(new CustomEvent(EMAILS_UNREAD_CHANGED_EVENT));
 
         if (attempts >= 12) {
           window.clearInterval(poll);

@@ -593,6 +593,23 @@ pub(crate) async fn attach_google_mailbox(
     .await?;
     info!(target: "gmail", user_id, account_id, "Gmail account connected");
 
+    // Stamp Gmail's own unread count before answering, so the first account
+    // fetch after Import shows the real badge instead of 0 while the recent-mail
+    // prime below is still running. One labels.get call, bounded; a failure or
+    // timeout only leaves the count for the sync to fill in.
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        crate::email::sync::refresh_provider_unread_count(pool, account_id, &grant.access_token),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            warn!(target: "gmail", user_id, account_id, error = ?e, "initial unread count failed")
+        }
+        Err(_) => warn!(target: "gmail", user_id, account_id, "initial unread count timed out"),
+    }
+
     // Fresh consent may have just granted the contacts scopes; clear the
     // throttle so the next sync tick fetches Google profile photos.
     let _ = sqlx::query("UPDATE email_accounts SET photos_synced_at = NULL WHERE id = $1")

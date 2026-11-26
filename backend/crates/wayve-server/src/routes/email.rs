@@ -974,7 +974,7 @@ pub async fn get_unread_count(req: HttpRequest, pool: web::Data<PgPool>) -> AppR
         FROM (
           SELECT COALESCE(
             a.provider_unread_count::BIGINT,
-            COUNT(e.id) FILTER (
+            COUNT(DISTINCT COALESCE(e.thread_id, -e.id)) FILTER (
               WHERE e.is_read = false
                 AND lower(coalesce(e.sender, '')) NOT LIKE '%' || lower(a.email) || '%'
                 AND NOT ('SPAM' = ANY(e.labels))
@@ -1025,7 +1025,7 @@ pub async fn mark_email_read(
            AND a.user_id = $2
            AND e.is_read = FALSE
         RETURNING e.gmail_id, a.id AS account_id, a.refresh_token_iv, a.refresh_token_encrypted, a.provider,
-                  e.subject, e.sender, e.receiver
+                  e.subject, e.sender, e.receiver, e.thread_id
         "#,
     )
     .bind(email_id)
@@ -1072,14 +1072,21 @@ pub async fn mark_email_read(
         .await;
 
         // Decrement optimistically so the sidebar badge matches the user's action
-        // without waiting for the next sync. GREATEST clamps at zero, since a stale
-        // cached count could otherwise go negative.
+        // without waiting for the next sync. The count is of unread
+        // conversations, so it drops only once the conversation has no unread
+        // message left. GREATEST clamps at zero, since a stale cached count
+        // could otherwise go negative.
+        let thread_id: Option<i32> = row.try_get("thread_id").ok().flatten();
         sqlx::query(
             "UPDATE email_accounts \
              SET provider_unread_count = GREATEST(COALESCE(provider_unread_count, 0) - 1, 0) \
-             WHERE id = $1",
+             WHERE id = $1 \
+               AND ($2::INTEGER IS NULL OR NOT EXISTS ( \
+                     SELECT 1 FROM emails \
+                      WHERE account_id = $1 AND thread_id = $2 AND is_read = FALSE))",
         )
         .bind(account_id)
+        .bind(thread_id)
         .execute(pool.get_ref())
         .await
         .ok();
@@ -1227,7 +1234,7 @@ pub async fn mark_email_unread(
            AND a.user_id = $2
            AND e.is_read = TRUE
         RETURNING e.gmail_id, a.id AS account_id, a.refresh_token_iv, a.refresh_token_encrypted, a.provider,
-                  e.subject, e.sender, e.receiver
+                  e.subject, e.sender, e.receiver, e.thread_id
         "#,
     )
     .bind(email_id)
@@ -1262,13 +1269,22 @@ pub async fn mark_email_unread(
         )
         .await;
 
-        // Bump the cached unread count back up to mirror the reversal.
+        // Bump the cached unread count back up to mirror the reversal, but only
+        // when this makes the conversation unread: it counts conversations, so
+        // one that already had another unread message is already counted.
+        let thread_id: Option<i32> = row.try_get("thread_id").ok().flatten();
         sqlx::query(
             "UPDATE email_accounts \
              SET provider_unread_count = COALESCE(provider_unread_count, 0) + 1 \
-             WHERE id = $1",
+             WHERE id = $1 \
+               AND ($2::INTEGER IS NULL OR NOT EXISTS ( \
+                     SELECT 1 FROM emails \
+                      WHERE account_id = $1 AND thread_id = $2 AND is_read = FALSE \
+                        AND id <> $3))",
         )
         .bind(account_id)
+        .bind(thread_id)
+        .bind(email_id)
         .execute(pool.get_ref())
         .await
         .ok();
