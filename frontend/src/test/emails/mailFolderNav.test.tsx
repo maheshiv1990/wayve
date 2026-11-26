@@ -164,7 +164,6 @@ describe("EmailSidebar menu toggle in a split pane", () => {
           onCompose={vi.fn()}
           composeDisabled={false}
           width={220}
-          onRenameAccount={vi.fn()}
           showAccountManagement={false}
           rail={!open}
           onToggleMenu={() => setOpen((o) => !o)}

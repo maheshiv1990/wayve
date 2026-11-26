@@ -17,7 +17,6 @@ import {
   getEmail,
   getGmailConnectUrl,
   getOutlookConnectUrl,
-  updateAccountDisplayName,
   wakeEmailSync,
 } from "../api/email";
 import { useAuth } from "../auth/useAuth";
@@ -415,16 +414,16 @@ export default function Emails() {
   const [pagerSlot, setPagerSlot] = useState<HTMLDivElement | null>(null);
   // Likewise for the select-all checkbox, ahead of the view buttons.
   const [selectSlot, setSelectSlot] = useState<HTMLDivElement | null>(null);
-  const [accountNameOverrides, setAccountNameOverrides] = useState<
-    Record<number, string>
-  >(() => {
+  // Account nicknames used to be cached in the browser by the (now removed)
+  // sidebar rename. The server copy is what's shown; drop the stale cache,
+  // which wasn't per user and survived logout (CASA 6.6.1).
+  useEffect(() => {
     try {
-      const stored = localStorage.getItem(ACCOUNT_NAME_STORAGE_KEY);
-      return stored ? (JSON.parse(stored) as Record<number, string>) : {};
+      localStorage.removeItem(ACCOUNT_NAME_STORAGE_KEY);
     } catch {
-      return {};
+      // Storage unavailable: nothing to clear.
     }
-  });
+  }, []);
 
   // When narrow, the 3-pane layout collapses to list OR detail. The threshold is
   // container width, not viewport width, so a resized split pane also responds.
@@ -806,36 +805,7 @@ export default function Emails() {
     }
   };
 
-  const renameAccount = async (
-    accountId: number,
-    displayName: string | null
-  ) => {
-    const nextOverrides = { ...accountNameOverrides };
-
-    if (displayName) {
-      nextOverrides[accountId] = displayName;
-    } else {
-      delete nextOverrides[accountId];
-    }
-
-    setAccountNameOverrides(nextOverrides);
-    localStorage.setItem(
-      ACCOUNT_NAME_STORAGE_KEY,
-      JSON.stringify(nextOverrides)
-    );
-
-    try {
-      await updateAccountDisplayName(accountId, displayName);
-      await fetchAccounts();
-    } catch (err) {
-      logger.warn("Account name saved locally; backend update failed", err);
-    }
-  };
-
-  const displayedAccounts = accounts.map((account) => ({
-    ...account,
-    display_name: accountNameOverrides[account.id] ?? account.display_name,
-  }));
+  const displayedAccounts = accounts;
   const isPersonalScope = user?.scope
     ? user.scope === "personal"
     : user?.account_type === "personal";
@@ -969,7 +939,6 @@ export default function Emails() {
               }}
               composeDisabled={accounts.length === 0}
               width={sidebarWidth}
-              onRenameAccount={renameAccount}
               showAccountFilter={showAccountFilter}
               showAccountManagement={showAccountManagement}
               // In a split pane the rail carries Compose for every scope, so
