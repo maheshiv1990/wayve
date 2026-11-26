@@ -610,8 +610,9 @@ pub const UNREAD_COUNT_FOLDERS: &[&str] = &[
 
 /// Sidebar badges: unread mail per folder in `UNREAD_COUNT_FOLDERS`, plus the
 /// number of drafts. Each count runs the folder's own list filter, so a badge
-/// always matches what opening that folder lists. Per email, not per
-/// conversation.
+/// always matches what opening that folder lists. Folders the list groups
+/// into conversations count unread conversations, like Gmail; spam and
+/// drafts, listed per email, count emails.
 pub async fn sidebar_counts(
     pool: &PgPool,
     user_id: i32,
@@ -631,7 +632,12 @@ pub async fn sidebar_counts(
             page_size: 0,
             group_threads: false,
         };
-        let mut qb = QueryBuilder::new("SELECT COUNT(*)");
+        // Grouped folders count conversations; the key matches CONV_KEY.
+        let mut qb = QueryBuilder::new(if folder_groups_threads(Some(folder)) {
+            "SELECT COUNT(DISTINCT COALESCE(e.thread_id, -e.id))"
+        } else {
+            "SELECT COUNT(*)"
+        });
         push_scope(&mut qb, user_id, &account_ids);
         push_account_and_status(&mut qb, &filters);
         push_folder(&mut qb, &filters, true);

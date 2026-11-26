@@ -340,7 +340,8 @@ describe("keeping an email open across pages", () => {
 
     expect(
       JSON.parse(sessionStorage.getItem("rwayve.emails.open") ?? "{}")
-    ).toEqual({ userId: 1, emailId: 3, account: null, folder: "inbox" });
+    // Personal users land on their (only) mailbox, not an "All Accounts" view.
+    ).toEqual({ userId: 1, emailId: 3, account: 7, folder: "inbox" });
   });
 });
 

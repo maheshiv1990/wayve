@@ -401,30 +401,6 @@
   margin-top: calc(var(--space-3) - var(--space-7));
 }
 
-.mail-section-action {
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text-primary);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  font-size: var(--text-lg);
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  transition:
-    background 0.15s,
-    border-color 0.15s;
-}
-
-.mail-section-action:hover {
-  background: var(--color-surface-hover);
-  border-color: var(--color-text-muted);
-}
-
 /* ================= PROVIDER PICKER MODAL =================
    Triggered by the single "Add more emails" button in [EmailSidebar](./EmailSidebar.tsx)
    and rendered by [ProviderPicker](./ProviderPicker.tsx). Brand-colored badges
@@ -1021,6 +997,30 @@
   z-index: 1;
 }
 
+/* "+ Connect another account" under the account list; opens the provider
+   picker. */
+.account-connect-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: calc(var(--radius-md) - 3px);
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.account-connect-btn:hover {
+  background: var(--color-surface-hover);
+}
+
 .account-filter-main {
   min-width: 0;
   flex: 1;
@@ -1036,63 +1036,6 @@
   padding: var(--space-2) var(--space-3);
   font: inherit;
   text-align: left;
-}
-
-.account-icon-btn {
-  flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
-  margin-right: var(--space-1);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  font-size: var(--text-md);
-  line-height: 1;
-}
-
-.account-icon-btn:hover:not(:disabled) {
-  background: var(--color-overlay-strong);
-  border-color: var(--color-border-muted);
-}
-
-.account-icon-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.account-edit-row {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  padding: var(--space-2) var(--space-1) var(--space-2) var(--space-5);
-}
-
-.account-name-input {
-  min-width: 0;
-  flex: 1;
-  height: 30px;
-  border: 1px solid var(--color-input-border-strong);
-  border-radius: var(--radius-sm);
-  padding: 0 8px;
-  background: var(--color-surface);
-  color: var(--color-text-primary);
-  font: inherit;
-}
-
-.account-rename-error {
-  flex: 1 0 100%;
-  color: var(--color-danger);
-  font-size: var(--text-xs);
-  line-height: 1.2;
-  padding-left: 2px;
 }
 
 /* ================= EMAIL LIST (MIDDLE PANEL) ================= */

@@ -17,12 +17,12 @@ import {
   getEmail,
   getGmailConnectUrl,
   getOutlookConnectUrl,
-  updateAccountDisplayName,
   wakeEmailSync,
 } from "../api/email";
 import { useAuth } from "../auth/useAuth";
 import PendingMailboxConfirm from "./PendingMailboxConfirm";
 import { useEmailLiveRefresh } from "./useEmailLiveRefresh";
+import { EMAILS_UNREAD_CHANGED_EVENT } from "./useEmailsUnreadCount";
 import { useGlobalSearch } from "../search/SearchContext";
 import { useInSplitPane } from "../components/SplitPaneContext";
 import {
@@ -414,16 +414,16 @@ export default function Emails() {
   const [pagerSlot, setPagerSlot] = useState<HTMLDivElement | null>(null);
   // Likewise for the select-all checkbox, ahead of the view buttons.
   const [selectSlot, setSelectSlot] = useState<HTMLDivElement | null>(null);
-  const [accountNameOverrides, setAccountNameOverrides] = useState<
-    Record<number, string>
-  >(() => {
+  // Account nicknames used to be cached in the browser by the (now removed)
+  // sidebar rename. The server copy is what's shown; drop the stale cache,
+  // which wasn't per user and survived logout (CASA 6.6.1).
+  useEffect(() => {
     try {
-      const stored = localStorage.getItem(ACCOUNT_NAME_STORAGE_KEY);
-      return stored ? (JSON.parse(stored) as Record<number, string>) : {};
+      localStorage.removeItem(ACCOUNT_NAME_STORAGE_KEY);
     } catch {
-      return {};
+      // Storage unavailable: nothing to clear.
     }
-  });
+  }, []);
 
   // When narrow, the 3-pane layout collapses to list OR detail. The threshold is
   // container width, not viewport width, so a resized split pane also responds.
@@ -673,10 +673,15 @@ export default function Emails() {
       setRefreshTick((tick) => tick + 1);
       if (connectedTick === 0) window.history.replaceState({}, "", "/emails");
 
+      // The server imports the new mailbox's recent mail in the background, so
+      // keep refreshing the list AND every unread count (account pills, folder
+      // badges, header badge) until it has landed, not just the list.
       let attempts = 0;
       const poll = window.setInterval(() => {
         attempts += 1;
         setRefreshTick((tick) => tick + 1);
+        void fetchAccounts();
+        window.dispatchEvent(new CustomEvent(EMAILS_UNREAD_CHANGED_EVENT));
 
         if (attempts >= 12) {
           window.clearInterval(poll);
@@ -800,36 +805,7 @@ export default function Emails() {
     }
   };
 
-  const renameAccount = async (
-    accountId: number,
-    displayName: string | null
-  ) => {
-    const nextOverrides = { ...accountNameOverrides };
-
-    if (displayName) {
-      nextOverrides[accountId] = displayName;
-    } else {
-      delete nextOverrides[accountId];
-    }
-
-    setAccountNameOverrides(nextOverrides);
-    localStorage.setItem(
-      ACCOUNT_NAME_STORAGE_KEY,
-      JSON.stringify(nextOverrides)
-    );
-
-    try {
-      await updateAccountDisplayName(accountId, displayName);
-      await fetchAccounts();
-    } catch (err) {
-      logger.warn("Account name saved locally; backend update failed", err);
-    }
-  };
-
-  const displayedAccounts = accounts.map((account) => ({
-    ...account,
-    display_name: accountNameOverrides[account.id] ?? account.display_name,
-  }));
+  const displayedAccounts = accounts;
   const isPersonalScope = user?.scope
     ? user.scope === "personal"
     : user?.account_type === "personal";
@@ -847,8 +823,8 @@ export default function Emails() {
   // account may connect its own mailbox, regardless of scope.
   const canConnectOwnMailbox = !!user;
   // With activeAccount = null the backend returns owned + shared-member + wayve
-  // mail, so every scope defaults to the unified inbox but can still drill into a
-  // single shared one.
+  // mail. Team scopes always use that unified inbox; personal users default to
+  // their primary mailbox (see below) and switch between accounts here.
   const showAccountFilter = displayedAccounts.length > 0 && !isTeamScope;
 
   // With no account list to switch back from, an organization or platform
@@ -857,19 +833,31 @@ export default function Emails() {
     if (isTeamScope && activeAccount !== null) setActiveAccount(null);
   }, [isTeamScope, activeAccount, setActiveAccount]);
 
-  // If a selected account disappears (e.g. a shared inbox is revoked), fall back
-  // to the unified view rather than jumping to some other mailbox.
+  // Personal users have no "All Accounts" view: they land on their primary
+  // mailbox (else the first one), and if the selected account disappears
+  // (e.g. a shared inbox is revoked) they fall back to it the same way.
+  // Organization and platform members stay on the unified inbox (above).
+  const defaultAccountId =
+    (displayedAccounts.find((account) => account.is_primary) ??
+      displayedAccounts[0])?.id ?? null;
   useEffect(() => {
     // Accounts start empty, which isn't the same as a revoked one: a reopened
     // email's mailbox must survive until the list has actually loaded.
-    if (activeAccount === null || !accountsLoaded) return;
-    const stillVisible = displayedAccounts.some(
-      (account) => account.id === activeAccount
-    );
-    if (!stillVisible) {
-      setActiveAccount(null);
+    if (isTeamScope || !accountsLoaded) return;
+    const stillVisible =
+      activeAccount !== null &&
+      displayedAccounts.some((account) => account.id === activeAccount);
+    if (!stillVisible && activeAccount !== defaultAccountId) {
+      setActiveAccount(defaultAccountId);
     }
-  }, [activeAccount, accountsLoaded, displayedAccounts, setActiveAccount]);
+  }, [
+    isTeamScope,
+    activeAccount,
+    accountsLoaded,
+    displayedAccounts,
+    defaultAccountId,
+    setActiveAccount,
+  ]);
 
   return (
     <div className="emails-root">
@@ -951,7 +939,6 @@ export default function Emails() {
               }}
               composeDisabled={accounts.length === 0}
               width={sidebarWidth}
-              onRenameAccount={renameAccount}
               showAccountFilter={showAccountFilter}
               showAccountManagement={showAccountManagement}
               // In a split pane the rail carries Compose for every scope, so
