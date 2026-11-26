@@ -7,7 +7,28 @@ http {
     # page, so scanners can't match the exact release against known CVEs.
     server_tokens off;
 
-    access_log /var/log/nginx/access.log;
+    # No query strings and no Referer (CASA 6.5.1, 2.1.1). The built-in
+    # `combined` format logs `$request` (path + query) and `$http_referer`, which
+    # captured `?token=` JWTs, the Gmail push secret, OAuth `code`/`state` and
+    # password-reset tokens, the last also via the Referer of every asset a
+    # `/reset-password?token=…` page loads. `$log_path` is the client's original
+    # path with everything from `?` cut off; `$uri` is not used because an
+    # `error_page` redirect rewrites it, so every 502 would log as `/50x.html`.
+    # Secret-message tokens sit in the path itself, so those routes log the
+    # prefix with the token replaced: `/api/secure-messages/[REDACTED]`, and the
+    # recipient's page `/m/[REDACTED]`. Regexes are tried in order, so this one
+    # wins over the generic query cut below. The error log (format not
+    # configurable) still records the full request line and referrer on
+    # [error] lines; tracked in docs/security/casa.md.
+    map $request_uri $log_path {
+        "~^/(?<log_secret_prefix>api/secure-messages|api/emails/secure|api/email/send-secure|m)/[^/?]+" "/$log_secret_prefix/[REDACTED]";
+        "~^(?<log_path_only>[^?]*)" $log_path_only;
+        default                     "-";
+    }
+    log_format no_query '$remote_addr - $remote_user [$time_local] '
+                        '"$request_method $log_path $server_protocol" $status '
+                        '$body_bytes_sent "$http_user_agent" $request_time';
+    access_log /var/log/nginx/access.log no_query;
     error_log /var/log/nginx/error.log warn;
 
     # Max request body. nginx defaults to 1m, which rejects Drive/email file
