@@ -8,6 +8,17 @@ struct ChatUser: Codable, Identifiable, Hashable {
     let publicKey: [UInt8]?
     /// From the by-email lookup only: false when the rules forbid a DM.
     var canMessage: Bool? = nil
+    var firstName: String? = nil
+    var lastName: String? = nil
+
+    /// "First Last" when either name is set, otherwise the email.
+    var displayName: String {
+        let name = [firstName, lastName]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return name.isEmpty ? email : name
+    }
 }
 
 /// A channel (`GET /api/chat/channels`); only the fields the app shows.
@@ -61,7 +72,7 @@ enum ChatConversation: Hashable, Identifiable {
 
     var title: String {
         switch self {
-        case .dm(let user): user.email
+        case .dm(let user): user.displayName
         case .channel(let channel): "# \(channel.name)"
         }
     }

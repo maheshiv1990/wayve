@@ -204,7 +204,7 @@ final class ChatStore: ObservableObject {
 
     /// People a new DM can go to: the directory, minus yourself.
     var directory: [ChatUser] {
-        users.filter { $0.id != myID }.sorted { $0.email.localizedCaseInsensitiveCompare($1.email) == .orderedAscending }
+        users.filter { $0.id != myID }.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 
     // MARK: A conversation

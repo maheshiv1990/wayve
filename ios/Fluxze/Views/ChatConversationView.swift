@@ -83,7 +83,7 @@ struct ChatConversationView: View {
 
     /// A DM's name as now known (it may have been looked up since it opened).
     private var title: String {
-        if case .dm(let user) = conversation { return store.user(user.id).email }
+        if case .dm(let user) = conversation { return store.user(user.id).displayName }
         return conversation.title
     }
 
@@ -93,7 +93,11 @@ struct ChatConversationView: View {
     }
 
     private func senderLabel(_ bubble: ChatBubble) -> String {
-        bubble.senderName ?? store.user(bubble.senderId).email
+        // The server's sender_name is a username or email; a known first/last
+        // name reads better, so it wins when the directory has one.
+        let sender = store.user(bubble.senderId)
+        if sender.displayName != sender.email { return sender.displayName }
+        return bubble.senderName ?? sender.email
     }
 
     @ViewBuilder
