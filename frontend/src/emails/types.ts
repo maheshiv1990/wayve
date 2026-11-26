@@ -10,6 +10,10 @@ export type EmailAccount = {
   is_shared?: boolean;
   shared_label?: string | null;
   is_owner?: boolean;
+  // A personal account's own sign-in mailbox; the server refuses to remove it.
+  is_primary?: boolean;
+  // `google` | `microsoft` | `imap`.
+  provider?: string;
 };
 
 export interface EmailItem {

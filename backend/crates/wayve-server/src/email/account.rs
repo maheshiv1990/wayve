@@ -237,7 +237,8 @@ pub async fn load_account_summaries_for_user(pool: &PgPool, user_id: i32) -> Res
               WHERE u.id = $1
                 AND u.account_type = 'personal'
                 AND lower(u.email) = lower(a.email)
-          )) AS is_primary
+          )) AS is_primary,
+          a.provider
         FROM email_accounts a
         LEFT JOIN emails e ON e.account_id = a.id
         LEFT JOIN shared_inbox_members m

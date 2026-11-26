@@ -407,3 +407,139 @@
   font-size: 12px;
   font-weight: 500;
 }
+
+/* Connected mailboxes and the mail connect rows, in the Gmail dialog. */
+.mail-accounts {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  text-align: left;
+}
+
+.mail-accounts-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.mail-accounts-subtitle {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--color-text-muted);
+}
+
+.mail-accounts-list {
+  margin: 0;
+  padding: 6px 16px;
+  list-style: none;
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  background: var(--color-surface-soft, transparent);
+}
+
+.mail-accounts-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0;
+}
+
+.mail-accounts-icon {
+  display: inline-flex;
+  flex: none;
+  width: 24px;
+  justify-content: center;
+}
+
+.mail-accounts-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.mail-accounts-main--stacked {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mail-accounts-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--color-text-primary);
+}
+
+.mail-accounts-heading {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.mail-accounts-primary {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.mail-accounts-provider,
+.mail-accounts-beta,
+.mail-accounts-hint {
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
+.mail-accounts-provider {
+  flex: none;
+}
+
+.mail-accounts-beta {
+  margin-left: 10px;
+  font-weight: 400;
+}
+
+.mail-accounts-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary, var(--color-text-primary));
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.mail-accounts-action:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  text-decoration: underline;
+}
+
+.mail-accounts-action:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.mail-accounts-remove-icon {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+}
+
+.mail-accounts-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
