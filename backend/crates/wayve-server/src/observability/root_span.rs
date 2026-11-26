@@ -7,6 +7,10 @@
 //! tracing.log in full. A parameter whose name looks secret keeps its name and
 //! loses its value: `/ws/chat?token=[REDACTED]`. Other parameters are kept, so
 //! the log still shows e.g. `/api/emails?folder=inbox`.
+//!
+//! The same applies to path parameters: a route segment whose `{name}` looks
+//! secret is replaced, so `/api/secure-messages/{token}` logs as
+//! `/api/secure-messages/[REDACTED]` while `/api/emails/123` keeps its id.
 
 use actix_web::body::MessageBody;
 use actix_web::dev::{ServiceRequest, ServiceResponse};
@@ -60,6 +64,46 @@ pub fn redact_target(path: &str, query: Option<&str>) -> String {
     format!("{path}?{}", pairs.join("&"))
 }
 
+/// Whether a route-pattern segment holds a `{name}` (or `{name:regex}`)
+/// parameter whose name looks secret.
+fn is_secret_segment(segment: &str) -> bool {
+    segment.split('{').skip(1).any(|param| {
+        let name = param.split(['}', ':']).next().unwrap_or(param);
+        is_secret_param(name)
+    })
+}
+
+/// `path` with every segment that the matched route `pattern` declares as a
+/// secret-looking parameter replaced by [`REDACTED`]. With no pattern, or none
+/// of its parameters secret, the path is returned unchanged. When the path and
+/// pattern don't align segment by segment (tail matches), the pattern itself is
+/// returned, which carries no values at all.
+pub fn redact_path(path: &str, pattern: Option<&str>) -> String {
+    let Some(pattern) = pattern else {
+        return path.to_string();
+    };
+    let pattern_segments: Vec<&str> = pattern.split('/').collect();
+    if !pattern_segments.iter().any(|s| is_secret_segment(s)) {
+        return path.to_string();
+    }
+    let path_segments: Vec<&str> = path.split('/').collect();
+    if path_segments.len() != pattern_segments.len() {
+        return pattern.to_string();
+    }
+    path_segments
+        .iter()
+        .zip(&pattern_segments)
+        .map(|(seg, pat)| {
+            if is_secret_segment(pat) {
+                REDACTED
+            } else {
+                seg
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 fn http_flavor(version: Version) -> &'static str {
     match version {
         Version::HTTP_09 => "0.9",
@@ -75,9 +119,8 @@ pub struct RedactingRootSpanBuilder;
 impl RootSpanBuilder for RedactingRootSpanBuilder {
     fn on_request_start(request: &ServiceRequest) -> Span {
         let method = request.method().as_str().to_owned();
-        let route = request
-            .match_pattern()
-            .unwrap_or_else(|| "default".to_string());
+        let pattern = request.match_pattern();
+        let route = pattern.clone().unwrap_or_else(|| "default".to_string());
         let user_agent = request
             .headers()
             .get("User-Agent")
@@ -97,7 +140,8 @@ impl RootSpanBuilder for RedactingRootSpanBuilder {
             .get::<RequestId>()
             .map(|id| id.to_string())
             .unwrap_or_default();
-        let target = redact_target(request.uri().path(), request.uri().query());
+        let path = redact_path(request.uri().path(), pattern.as_deref());
+        let target = redact_target(&path, request.uri().query());
 
         tracing::info_span!(
             "HTTP request",
@@ -159,6 +203,40 @@ mod tests {
             redact_target("/api/auth/sso/start", Some("email=a%40b.com")),
             "/api/auth/sso/start?email=[REDACTED]"
         );
+    }
+
+    #[test]
+    fn redacts_secret_path_parameters() {
+        let token = "q3J8x_Zk2bW9vT1mN4pR7sY0uE6hA5cD8fG2iL3oK1w"; // gitleaks:allow (fake secure-message token)
+        assert_eq!(
+            redact_path(
+                &format!("/api/secure-messages/{token}"),
+                Some("/api/secure-messages/{token}")
+            ),
+            "/api/secure-messages/[REDACTED]"
+        );
+        assert_eq!(
+            redact_path(
+                &format!("/api/emails/secure/{token}"),
+                Some("/api/emails/secure/{token}")
+            ),
+            "/api/emails/secure/[REDACTED]"
+        );
+        assert_eq!(
+            redact_path("/x/abc/s3cret", Some("/x/{id}/{reset_token:[A-Za-z0-9]+}")),
+            "/x/abc/[REDACTED]"
+        );
+        // Can't align a tail match: fall back to the value-free pattern.
+        assert_eq!(redact_path("/x/a/b/c", Some("/x/{token}*")), "/x/{token}*");
+    }
+
+    #[test]
+    fn keeps_ordinary_path_parameters() {
+        assert_eq!(
+            redact_path("/api/emails/123", Some("/api/emails/{id}")),
+            "/api/emails/123"
+        );
+        assert_eq!(redact_path("/api/health", None), "/api/health");
     }
 
     #[test]
