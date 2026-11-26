@@ -64,6 +64,18 @@ final class APIClient {
         let _: Ignored = try await send("DELETE", path, body: Optional<NoBody>.none)
     }
 
+    /// Ends a session on the server (`POST /api/logout`) with `sessionToken`,
+    /// so the token stops working even where a copy of it remains. Best effort:
+    /// a failure (offline) is ignored and the token expires on its own within a
+    /// day. Never calls `onUnauthorized`: the caller has already signed out.
+    func endSession(token sessionToken: String) async {
+        guard let url = URL(string: "/api/logout", relativeTo: baseURL)?.absoluteURL else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(sessionToken)", forHTTPHeaderField: "Authorization")
+        _ = try? await session.data(for: request)
+    }
+
     /// A GET whose 401 doesn't end the session: the GitHub proxy passes on
     /// GitHub's own 401 when the server has no GitHub token, which says nothing
     /// about this sign-in (the web's `preserve401`).

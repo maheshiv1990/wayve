@@ -388,6 +388,11 @@ pub async fn replace_user(
     .await?;
     match row {
         Some(row) => {
+            if !active {
+                // A deactivated user's open sessions end now, not at token expiry.
+                crate::session_revocation::revoke_all_sessions(pool.get_ref(), id, None).await?;
+                crate::session_revocation::close_sockets(&req, id).await;
+            }
             // Deactivating or reactivating a user changes what the org pays for.
             crate::billing::seats::sync_org_seats(pool.get_ref(), principal.organization_id).await;
             Ok(HttpResponse::Ok()
@@ -423,6 +428,9 @@ pub async fn delete_user(
     if done.rows_affected() == 0 {
         return Ok(scim_error(404, "User not found"));
     }
+    // A deprovisioned user's open sessions end now, not at token expiry.
+    crate::session_revocation::revoke_all_sessions(pool.get_ref(), id, None).await?;
+    crate::session_revocation::close_sockets(&req, id).await;
     crate::billing::seats::sync_org_seats(pool.get_ref(), principal.organization_id).await;
     Ok(HttpResponse::NoContent().finish())
 }

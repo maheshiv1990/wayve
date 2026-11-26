@@ -47,6 +47,35 @@ pub struct Claims {
     #[serde(default)]
     pub mode: SessionMode,
     pub exp: usize,
+    /// Issued-at (seconds). A token issued before the user's
+    /// `users.tokens_valid_after` is revoked. Absent (0) on tokens minted before
+    /// revocation existed, so a revoke-all also ends those.
+    #[serde(default)]
+    pub iat: usize,
+    /// Per-token id, so one session can be revoked on logout
+    /// (`revoked_sessions`). Absent on tokens minted before revocation existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jti: Option<String>,
+}
+
+/// Set on a request by the server's session-revocation middleware when its
+/// Bearer/cookie token has been revoked (logout, sign-out-everywhere, password
+/// change or reset, deprovisioning) or can't be checked. The request is then
+/// treated as signed out: `get_user_id_from_request` returns `None`.
+#[derive(Debug, Clone, Copy)]
+pub struct RevokedToken;
+
+/// Like [`RevokedToken`], for the `?token=` query value the WebSocket endpoints
+/// accept. Read through [`user_id_from_query_token`].
+#[derive(Debug, Clone, Copy)]
+pub struct RevokedQueryToken;
+
+/// A random 128-bit token id, hex encoded.
+fn new_jti() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub fn create_jwt(user_id: i32, email: String) -> String {
@@ -99,6 +128,8 @@ pub fn create_jwt_with_mode(
         account_type,
         mode,
         exp: expiration.timestamp() as usize,
+        iat: Utc::now().timestamp() as usize,
+        jti: Some(new_jti()),
     };
 
     encode(
@@ -110,19 +141,26 @@ pub fn create_jwt_with_mode(
 }
 
 pub fn decode_jwt(token: &str) -> Option<Claims> {
-    let secret = crate::config::jwt_secret();
-
-    match decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &Validation::new(Algorithm::HS256),
-    ) {
-        Ok(data) => Some(data.claims),
+    match verify_jwt(token) {
+        Ok(claims) => Some(claims),
         Err(e) => {
             warn!(target: "auth", error = %e, "jwt decode failed");
             None
         }
     }
+}
+
+/// [`decode_jwt`] without the warning, for the revocation middleware, which
+/// looks at every request's token and would otherwise log one line per request
+/// carrying a stale or foreign cookie. Same signature and expiry checks.
+pub fn verify_jwt(token: &str) -> Result<Claims, jsonwebtoken::errors::Error> {
+    let secret = crate::config::jwt_secret();
+    decode::<Claims>(
+        token,
+        &DecodingKey::from_secret(secret.as_bytes()),
+        &Validation::new(Algorithm::HS256),
+    )
+    .map(|data| data.claims)
 }
 
 use actix_web::cookie::{Cookie, SameSite};
@@ -191,9 +229,50 @@ pub fn get_user_id_from_request(req: &HttpRequest) -> Option<i32> {
         return Some(principal.user_id);
     }
 
+    // A revoked session is signed out, whatever its signature and expiry say.
+    if token_revoked(req) {
+        return None;
+    }
+
     let token = token_from_request(req)?;
     let claims = decode_jwt(&token)?;
     Some(claims.sub)
+}
+
+/// Whether the revocation middleware found the request's Bearer/cookie token
+/// revoked.
+pub fn token_revoked(req: &HttpRequest) -> bool {
+    req.extensions().get::<RevokedToken>().is_some()
+}
+
+/// The claims of the request's own session token (Bearer header or auth
+/// cookie): `None` when there is none, it doesn't verify, or it was revoked.
+/// API-key and embed principals have no session token.
+pub fn session_claims(req: &HttpRequest) -> Option<Claims> {
+    if token_revoked(req) {
+        return None;
+    }
+    token_from_request(req).and_then(|token| decode_jwt(&token))
+}
+
+/// The `jti` of the session token that authenticated `user_id` on this request:
+/// the Bearer/cookie token, else the WebSocket `?token=` value. `None` for an
+/// API-key or embed principal, or a token minted before revocation existed.
+/// WebSockets keep it so logging out that one session closes its sockets.
+pub fn session_jti(req: &HttpRequest, user_id: i32, query_token: Option<&str>) -> Option<String> {
+    session_claims(req)
+        .or_else(|| query_token.and_then(|token| verify_jwt(token).ok()))
+        .filter(|claims| claims.sub == user_id)
+        .and_then(|claims| claims.jti)
+}
+
+/// The user of a WebSocket `?token=` value: verified, and `None` when the
+/// revocation middleware found it revoked. Never trust the raw query value.
+pub fn user_id_from_query_token(req: &HttpRequest, token: &str) -> Option<i32> {
+    if req.extensions().get::<RevokedQueryToken>().is_some() {
+        return None;
+    }
+    decode_jwt(token).map(|claims| claims.sub)
 }
 
 /// Resolve the session mode for a request. API-key and embed principals carry no
@@ -211,8 +290,7 @@ pub fn mode_from_request(req: &HttpRequest) -> SessionMode {
         return SessionMode::Normal;
     }
 
-    token_from_request(req)
-        .and_then(|token| decode_jwt(&token))
+    session_claims(req)
         .map(|claims| claims.mode)
         .unwrap_or(SessionMode::Normal)
 }

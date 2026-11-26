@@ -14,7 +14,7 @@ pub(crate) mod helpers;
 pub mod presence;
 pub mod pubsub;
 pub mod reactions;
-mod websocket;
+pub(crate) mod websocket;
 // Exposed for the channel fan-out tests; `websocket` itself stays private.
 #[cfg(test)]
 pub(crate) use helpers::is_member_cap_violation;

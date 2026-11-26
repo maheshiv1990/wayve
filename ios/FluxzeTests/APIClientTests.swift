@@ -67,6 +67,21 @@ final class APIClientTests: XCTestCase {
         XCTAssertTrue(signedOut)
     }
 
+    /// Sign out ends the session on the server with the old token, after the
+    /// client has dropped it, and a refusal there doesn't sign out again.
+    func testEndingASessionPostsLogoutWithThatToken() async throws {
+        let client = makeClient(token: nil)
+        var signedOut = false
+        client.onUnauthorized = { signedOut = true }
+        StubProtocol.handler = { _ in (401, Data()) }
+        await client.endSession(token: "jwt-old")
+        let request = try XCTUnwrap(StubProtocol.requests.first)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path, "/api/logout")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer jwt-old")
+        XCTAssertFalse(signedOut)
+    }
+
     func testDeleteAcceptsEmptyBody() async throws {
         let client = makeClient()
         StubProtocol.handler = { _ in (200, Data()) }

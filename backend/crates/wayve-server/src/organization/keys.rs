@@ -619,7 +619,10 @@ pub async fn reset_member_password(
     .bind(body.new_login_wrap.iterations)
     .execute(&mut *tx)
     .await?;
+    // The member's sessions under the old password all end.
+    crate::session_revocation::revoke_all_sessions(&mut *tx, target_user_id, None).await?;
     tx.commit().await?;
+    crate::session_revocation::close_sockets(&req, target_user_id).await;
 
     // Force the target's cached login state to re-resolve on their next request.
     wayve_security::rbac::invalidate_role_context(target_user_id).await;

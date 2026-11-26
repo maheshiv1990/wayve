@@ -44,6 +44,24 @@ class ApiClient(
         perform("DELETE", path, null)
     }
 
+    /**
+     * Ends a session on the server (`POST /api/logout`) with [sessionToken], so
+     * the token stops working even where a copy of it remains. Best effort: a
+     * failure (offline) is ignored and the token expires on its own within a
+     * day. Never calls [onUnauthorized]: the caller has already signed out.
+     */
+    suspend fun endSession(sessionToken: String) {
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url("$base/api/logout")
+                .header("Authorization", "Bearer $sessionToken")
+                .post("".toRequestBody(JSON))
+                .build()
+            runCatching { http.newCall(request).execute().close() }
+                .onFailure { android.util.Log.w("HadalApi", "POST /api/logout failed: $it") }
+        }
+    }
+
     fun <B> encode(serializer: KSerializer<B>, body: B): String = ApiJson.encodeToString(serializer, body)
 
     fun <T> decode(serializer: KSerializer<T>, body: String): T = try {

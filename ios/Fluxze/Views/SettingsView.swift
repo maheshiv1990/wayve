@@ -44,7 +44,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Button("Sign out") { appState.signOut() }
+                    Button("Sign out") { appState.logOut() }
                         .frame(maxWidth: .infinity)
                 }
             }
