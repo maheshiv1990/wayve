@@ -19,4 +19,6 @@ pub struct Account {
     // the remove control for it.
     #[serde(default)]
     is_primary: bool,
+    // `google` | `microsoft` | `imap`, so clients can label and badge the row.
+    provider: String,
 }
