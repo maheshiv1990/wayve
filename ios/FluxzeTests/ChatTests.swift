@@ -175,10 +175,15 @@ final class ChatTests: XCTestCase {
     }
 
     func testSocketURLAndBackoff() {
-        XCTAssertEqual(ChatSocket.url(base: URL(string: "https://fluxze.com")!, token: "t")?.absoluteString,
-                       "wss://fluxze.com/ws/chat?token=t")
-        XCTAssertEqual(ChatSocket.url(base: URL(string: "http://localhost")!, token: "t")?.absoluteString,
-                       "ws://localhost/ws/chat?token=t")
+        XCTAssertEqual(ChatSocket.url(base: URL(string: "https://fluxze.com")!)?.absoluteString,
+                       "wss://fluxze.com/ws/chat")
+        XCTAssertEqual(ChatSocket.url(base: URL(string: "http://localhost")!)?.absoluteString,
+                       "ws://localhost/ws/chat")
+        // The JWT rides in a header, never in the URL, so logs can't capture it.
+        let request = ChatSocket.request(base: URL(string: "https://fluxze.com/?token=old")!, token: "t")
+        XCTAssertEqual(request?.url?.absoluteString, "wss://fluxze.com/ws/chat")
+        XCTAssertNil(request?.url?.query)
+        XCTAssertEqual(request?.value(forHTTPHeaderField: "Authorization"), "Bearer t")
         for attempt in 0..<10 {
             XCTAssertLessThanOrEqual(ChatSocket.backoff(attempt: attempt), 15 * 1.2)
         }

@@ -1,7 +1,9 @@
 import Foundation
 
 /// The live chat connection (`/ws/chat`), as the web's `useChatSocket`:
-/// authenticated with `?token=` (the server derives the user from it), kept
+/// authenticated with an `Authorization: Bearer` header on the upgrade request,
+/// never a `?token=` query, which proxies and access logs record (CASA 2.1.1,
+/// 6.5.1). The server derives the user from the verified JWT. Kept
 /// alive by the server's ping every 25s (URLSession answers pings itself), and
 /// reconnected after a drop with capped exponential backoff plus jitter.
 @MainActor
@@ -25,12 +27,20 @@ final class ChatSocket {
         self.token = token
     }
 
-    static func url(base: URL, token: String) -> URL? {
+    static func url(base: URL) -> URL? {
         guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
         components.scheme = components.scheme == "http" ? "ws" : "wss"
         components.path = "/ws/chat"
-        components.queryItems = [URLQueryItem(name: "token", value: token)]
+        components.query = nil
         return components.url
+    }
+
+    /// The upgrade request: a query-free URL with the JWT in a header.
+    static func request(base: URL, token: String) -> URLRequest? {
+        guard let url = url(base: base) else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return request
     }
 
     func start() {
@@ -56,10 +66,10 @@ final class ChatSocket {
     }
 
     private func connect() {
-        guard !stopped, let token = token(), let url = Self.url(base: baseURL, token: token) else { return }
+        guard !stopped, let token = token(), let request = Self.request(base: baseURL, token: token) else { return }
         generation += 1
         let mine = generation
-        let task = session.webSocketTask(with: url)
+        let task = session.webSocketTask(with: request)
         self.task = task
         task.resume()
         // The first frame received (or a successful ping) proves it's open.
