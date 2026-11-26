@@ -52,4 +52,6 @@ pub struct UserResponse {
     pub id: i32,
     pub email: String,
     pub public_key: Option<String>,
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
 }

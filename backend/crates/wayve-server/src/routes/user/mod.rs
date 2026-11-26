@@ -184,6 +184,79 @@ mod auth_regression_tests {
         assert_eq!(body, serde_json::json!([]));
     }
 
+    /// The chat directory and the by-email lookup carry first and last name,
+    /// so the mobile chat can show "First Last" instead of the email.
+    #[actix_web::test]
+    async fn directory_and_lookup_return_first_and_last_name() {
+        use crate::test_support::{insert_local_user, jwt_for, random_email, test_pool};
+        let pool = test_pool().await;
+
+        let email = random_email();
+        let user_id = insert_local_user(&pool, &email, "password123").await;
+        sqlx::query("UPDATE users SET first_name = 'Kavitha', last_name = 'Gunturi' WHERE id = $1")
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("set names: {e}"));
+        let bearer = format!("Bearer {}", jwt_for(user_id, &email));
+
+        let app = actix_test::init_service(
+            App::new()
+                .app_data(web::Data::new(pool.clone()))
+                .service(get_all_users)
+                .service(get_user_by_email),
+        )
+        .await;
+
+        // A personal account always sees itself in the directory.
+        let req = actix_test::TestRequest::get()
+            .uri("/users/all")
+            .insert_header(("Authorization", bearer.clone()))
+            .to_request();
+        let body: serde_json::Value = actix_test::call_and_read_body_json(&app, req).await;
+        let me = body
+            .as_array()
+            .and_then(|users| users.iter().find(|u| u["id"] == user_id))
+            .unwrap_or_else(|| panic!("caller missing from /users/all: {body}"));
+        assert_eq!(me["first_name"], "Kavitha");
+        assert_eq!(me["last_name"], "Gunturi");
+
+        let req = actix_test::TestRequest::get()
+            .uri(&format!("/users?email={email}"))
+            .insert_header(("Authorization", bearer))
+            .to_request();
+        let found: serde_json::Value = actix_test::call_and_read_body_json(&app, req).await;
+        assert_eq!(found["id"], user_id);
+        assert_eq!(found["first_name"], "Kavitha");
+        assert_eq!(found["last_name"], "Gunturi");
+
+        // The by-email lookup isn't tenant-scoped, so someone the caller may
+        // not message (here a platform admin, seen from a personal account)
+        // resolves without their name.
+        let admin_email = random_email();
+        let admin_id = insert_local_user(&pool, &admin_email, "password123").await;
+        sqlx::query(
+            "UPDATE users SET account_type = 'platform_admin', \
+             first_name = 'Hidden', last_name = 'Admin' WHERE id = $1",
+        )
+        .bind(admin_id)
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|e| panic!("make platform admin: {e}"));
+        let req = actix_test::TestRequest::get()
+            .uri(&format!("/users?email={admin_email}"))
+            .insert_header((
+                "Authorization",
+                format!("Bearer {}", jwt_for(user_id, &email)),
+            ))
+            .to_request();
+        let stranger: serde_json::Value = actix_test::call_and_read_body_json(&app, req).await;
+        assert_eq!(stranger["id"], admin_id);
+        assert_eq!(stranger["can_message"], false);
+        assert!(stranger["first_name"].is_null(), "name leaked: {stranger}");
+        assert!(stranger["last_name"].is_null(), "name leaked: {stranger}");
+    }
+
     #[actix_web::test]
     async fn search_users_matches_email_and_scopes_to_tenant() {
         use crate::test_support::{insert_local_user, jwt_for, random_email, test_pool};

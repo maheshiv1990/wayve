@@ -40,6 +40,17 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(message.senderName, "Ana")
     }
 
+    func testChatShowsFirstAndLastNameOverEmail() throws {
+        let users = try APIClient.decoder.decode([ChatUser].self, from: Data("""
+        [{"id": 5, "email": "kavitha@x.com", "public_key": null, "first_name": "Kavitha", "last_name": "Gunturi"},
+         {"id": 6, "email": "bo@x.com", "public_key": null, "first_name": "Bo", "last_name": null},
+         {"id": 7, "email": "cy@x.com", "public_key": null, "first_name": "  ", "last_name": ""},
+         {"id": 8, "email": "old@x.com", "public_key": null}]
+        """.utf8))
+        XCTAssertEqual(users.map(\.displayName), ["Kavitha Gunturi", "Bo", "cy@x.com", "old@x.com"])
+        XCTAssertEqual(ChatConversation.dm(users[0]).title, "Kavitha Gunturi")
+    }
+
     func testStandardEncryptionFollowsTheScope() {
         func me(_ type: String?, scope: String? = nil, tier: String? = nil) -> Me {
             Me(id: 1, email: "me@x.com", username: nil, accountType: type, scope: scope,

@@ -190,7 +190,7 @@ struct ConversationRow: View {
     private var avatar: some View {
         switch conversation {
         case .dm(let user):
-            Text(String(user.email.prefix(1)).uppercased())
+            Text(String(user.displayName.prefix(1)).uppercased())
                 .font(.headline)
                 .foregroundStyle(.white)
                 .frame(width: 36, height: 36)
@@ -218,7 +218,9 @@ struct NewChatView: View {
 
     private var matches: [ChatUser] {
         let q = search.trimmingCharacters(in: .whitespaces)
-        return q.isEmpty ? store.directory : store.directory.filter { $0.email.localizedCaseInsensitiveContains(q) }
+        return q.isEmpty ? store.directory : store.directory.filter {
+            $0.displayName.localizedCaseInsensitiveContains(q) || $0.email.localizedCaseInsensitiveContains(q)
+        }
     }
 
     var body: some View {
@@ -228,7 +230,14 @@ struct NewChatView: View {
                     dismiss()
                     onPick(user)
                 } label: {
-                    Text(user.email).foregroundStyle(.primary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(user.displayName).foregroundStyle(.primary)
+                        // The email stays visible under a name, so two people
+                        // with the same name can still be told apart.
+                        if user.displayName != user.email {
+                            Text(user.email).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
             .overlay {

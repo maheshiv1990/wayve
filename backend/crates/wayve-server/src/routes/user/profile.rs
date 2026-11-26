@@ -66,7 +66,7 @@ pub async fn get_user_by_email(
     }
 
     let user = sqlx::query_as::<_, UserResponse>(
-        "SELECT id, email, public_key FROM users \
+        "SELECT id, email, public_key, first_name, last_name FROM users \
          WHERE email = $1 OR email = lower($1) OR lower(username) = lower($1) \
          ORDER BY (email = $1 OR email = lower($1)) DESC LIMIT 1",
     )
@@ -91,11 +91,21 @@ pub async fn get_user_by_email(
             let parsed_key = user
                 .public_key
                 .and_then(|k| serde_json::from_str::<Vec<u8>>(&k).ok());
+            // This lookup isn't tenant-scoped (anyone signed in can resolve an
+            // exact email), so names go only to callers allowed to message the
+            // person: the chat needs them there, a stranger doesn't (CASA 3.1.4).
+            let (first_name, last_name) = if can_message {
+                (user.first_name, user.last_name)
+            } else {
+                (None, None)
+            };
 
             Ok(HttpResponse::Ok().json(serde_json::json!({
                 "id": user.id,
                 "email": user.email,
                 "public_key": parsed_key,
+                "first_name": first_name,
+                "last_name": last_name,
                 "can_message": can_message
             })))
         }
@@ -630,7 +640,7 @@ pub async fn get_all_users(req: HttpRequest, pool: web::Data<PgPool>) -> AppResu
 
     let rows = sqlx::query(&format!(
         r#"
-        SELECT id, email, public_key
+        SELECT id, email, public_key, first_name, last_name
         FROM users u
         WHERE {visible_users} OR {chat_contacts}
         "#,
@@ -650,11 +660,16 @@ pub async fn get_all_users(req: HttpRequest, pool: web::Data<PgPool>) -> AppResu
             let email: String = r.get("email");
             let public_key: Option<String> = r.get("public_key");
             let public_key = public_key.and_then(|k| serde_json::from_str::<Vec<u8>>(&k).ok());
+            let first_name: Option<String> = r.get("first_name");
+            let last_name: Option<String> = r.get("last_name");
 
+            // Names let the mobile chat show "First Last" instead of the email.
             serde_json::json!({
                 "id": id,
                 "email": email,
-                "public_key": public_key
+                "public_key": public_key,
+                "first_name": first_name,
+                "last_name": last_name
             })
         })
         .collect();
