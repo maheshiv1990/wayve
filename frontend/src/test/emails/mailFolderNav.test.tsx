@@ -1,7 +1,7 @@
 // The email sidebar's folder + label menu: Gmail-style folders with badge
 // counts, a "More" section, and the mailboxes' labels nested by "/".
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import MailFolderNav from "../../emails/MailFolderNav";
 import { buildLabelTree } from "../../emails/labelTree";
@@ -99,6 +99,43 @@ describe("MailFolderNav", () => {
         .getAttribute("aria-current")
     ).toBe("page");
     expect(getEmailSidebar).toHaveBeenCalledWith(4);
+  });
+});
+
+// On reload the all-accounts request leaves before the default account is
+// picked; its late reply must not replace that account's counts.
+describe("MailFolderNav with overlapping requests", () => {
+  it("keeps the counts of the newest account, whichever reply lands last", async () => {
+    let finishAll: (value: unknown) => void = () => {};
+    getEmailSidebar
+      .mockReset()
+      .mockImplementation((accountId?: number | null) =>
+        accountId == null
+          ? new Promise((resolve) => {
+              finishAll = resolve;
+            })
+          : Promise.resolve({ counts: { inbox: 3 }, labels: [] })
+      );
+    const { rerender } = render(
+      <MailFolderNav activeFolder="inbox" onSelectFolder={vi.fn()} />
+    );
+    await waitFor(() =>
+      expect(getEmailSidebar).toHaveBeenCalledWith(undefined)
+    );
+    rerender(
+      <MailFolderNav
+        activeFolder="inbox"
+        onSelectFolder={vi.fn()}
+        accountId={7}
+      />
+    );
+    await screen.findByRole("button", { name: /Inbox.*3/ });
+    await act(async () => {
+      finishAll({ counts: { inbox: 905 }, labels: [] });
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("button", { name: /Inbox.*3/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Inbox.*905/ })).toBeNull();
   });
 });
 
