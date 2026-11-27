@@ -100,4 +100,102 @@ mod tests {
             .execute(&pool)
             .await;
     }
+
+    async fn stored_count(pool: &PgPool, account: i32) -> Option<i32> {
+        sqlx::query_scalar("SELECT provider_unread_count FROM email_accounts WHERE id = $1")
+            .bind(account)
+            .fetch_one(pool)
+            .await
+            .unwrap_or_else(|e| panic!("count: {e}"))
+    }
+
+    // Reading mailbox mail moves the stored Gmail count by one, but never for
+    // a promotion (the badge leaves them out), and never when no count is
+    // stored (the badge is then a live local count, and COALESCE-to-0 used to
+    // pin it at 0).
+    #[actix_web::test]
+    #[serial_test::serial]
+    async fn reading_mail_moves_the_stored_unread_count_but_not_for_promotions() {
+        let pool = test_pool().await;
+        let (me, me_email) = user(&pool).await;
+        let account: i32 = sqlx::query_scalar(
+            "INSERT INTO email_accounts (email, user_id, provider, provider_unread_count) \
+             VALUES ($1, $2, 'google', 5) RETURNING id",
+        )
+        .bind(random_email())
+        .bind(me)
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|e| panic!("mailbox: {e}"));
+        let mail = |labels: &'static [&'static str]| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, i32>(
+                    "INSERT INTO emails (gmail_id, account_id, sender, labels, is_read) \
+                     VALUES ($1, $2, 'shop@x.com', $3, FALSE) RETURNING id",
+                )
+                .bind(format!("g-{}", random_email()))
+                .bind(account)
+                .bind(labels.iter().map(|l| l.to_string()).collect::<Vec<_>>())
+                .fetch_one(&pool)
+                .await
+                .unwrap_or_else(|e| panic!("email: {e}"))
+            }
+        };
+        let promo = mail(&["INBOX", "CATEGORY_PROMOTIONS"]).await;
+        let normal = mail(&["INBOX"]).await;
+
+        let app = actix_test::init_service(
+            App::new()
+                .app_data(web::Data::new(pool.clone()))
+                .service(crate::routes::email::mark_email_read)
+                .service(crate::routes::email::mark_email_unread),
+        )
+        .await;
+        let call = |action: &str, id: i32| {
+            actix_test::TestRequest::post()
+                .uri(&format!("/emails/{id}/{action}"))
+                .insert_header((
+                    "Authorization",
+                    format!("Bearer {}", jwt_for(me, &me_email)),
+                ))
+                .to_request()
+        };
+
+        let resp = actix_test::call_service(&app, call("read", promo)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            stored_count(&pool, account).await,
+            Some(5),
+            "a promotion leaves it"
+        );
+        let resp = actix_test::call_service(&app, call("unread", promo)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(stored_count(&pool, account).await, Some(5), "both ways");
+
+        let resp = actix_test::call_service(&app, call("read", normal)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(stored_count(&pool, account).await, Some(4));
+        let resp = actix_test::call_service(&app, call("unread", normal)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(stored_count(&pool, account).await, Some(5));
+
+        // No stored count: reads and unreads leave it empty, not 0.
+        sqlx::query("UPDATE email_accounts SET provider_unread_count = NULL WHERE id = $1")
+            .bind(account)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("clear: {e}"));
+        let resp = actix_test::call_service(&app, call("read", normal)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(stored_count(&pool, account).await, None);
+        let resp = actix_test::call_service(&app, call("unread", normal)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(stored_count(&pool, account).await, None);
+
+        let _ = sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(me)
+            .execute(&pool)
+            .await;
+    }
 }

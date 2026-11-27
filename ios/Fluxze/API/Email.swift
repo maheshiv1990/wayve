@@ -88,6 +88,8 @@ struct EmailSummary: Codable, Identifiable, Hashable {
     let hasAttachments: Bool?
     let createdAt: Date?
     let sortAt: Date?
+    /// In Gmail's Promotions, which the inbox badge leaves out.
+    var isPromotion: Bool? = nil
 
     /// The list's order and paging cursor, as the server sorts it.
     var listDate: Date? { sortAt ?? createdAt }

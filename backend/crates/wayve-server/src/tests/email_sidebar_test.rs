@@ -62,6 +62,8 @@ mod tests {
 
         email(&pool, mine, &["INBOX"], false).await;
         email(&pool, mine, &["INBOX"], true).await;
+        // An unread promotion in the inbox: counted on Promotions, not Inbox.
+        email(&pool, mine, &["INBOX", "CATEGORY_PROMOTIONS"], false).await;
         let labelled = email(&pool, mine, &["Label_1"], false).await;
         email(&pool, mine, &["Label_1", "TRASH"], false).await;
         email(&pool, mine, &["DRAFT"], true).await;
@@ -94,7 +96,14 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
         let body: Value = actix_test::read_body_json(resp).await;
 
-        assert_eq!(body["counts"]["inbox"], 1, "unread inbox mail");
+        assert_eq!(
+            body["counts"]["inbox"], 1,
+            "unread inbox mail, promotions left out"
+        );
+        assert_eq!(
+            body["counts"]["promotions"], 1,
+            "promotions keep their own count"
+        );
         assert_eq!(body["counts"]["drafts"], 1, "drafts count every draft");
         assert_eq!(body["counts"]["spam"], 1);
         let labels = body["labels"].as_array().cloned().unwrap_or_default();

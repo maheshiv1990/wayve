@@ -444,8 +444,10 @@ final class EmailsStore: ObservableObject {
     private func setRead(_ id: Int, _ read: Bool) {
         guard let index = emails.firstIndex(where: { $0.id == id }), emails[index].isRead != read else { return }
         emails[index].isRead = read
-        // Keep the mailbox's count in step until the next reload brings the server's.
-        if let account = accounts.firstIndex(where: { $0.id == emails[index].accountId }) {
+        // Keep the mailbox's count in step until the next reload brings the
+        // server's. Promotions aren't in that count, so they leave it alone.
+        if emails[index].isPromotion != true,
+           let account = accounts.firstIndex(where: { $0.id == emails[index].accountId }) {
             accounts[account].unreadCount = max((accounts[account].unreadCount ?? 0) + (read ? -1 : 1), 0)
         }
     }

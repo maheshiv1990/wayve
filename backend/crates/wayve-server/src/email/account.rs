@@ -205,6 +205,40 @@ pub async fn load_user_email_accounts_for_older_sync(
     Ok(rows.into_iter().map(account_from_row).collect())
 }
 
+/// Unread inbox conversations across the user's own mailboxes: the Inbox badge
+/// on every client and the home dashboard. Sums the same per-account figure as
+/// `load_account_summaries_for_user`'s `unread_count` (Gmail's own INBOX count
+/// minus Promotions, else a local count with the same exclusions), so the badge
+/// always equals "All mailboxes".
+#[instrument(target = "db", skip(pool), fields(user_id))]
+pub async fn inbox_unread_total(pool: &PgPool, user_id: i32) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        r#"
+        SELECT COALESCE(SUM(unread), 0)::BIGINT
+        FROM (
+          SELECT COALESCE(
+            a.provider_unread_count::BIGINT,
+            COUNT(DISTINCT COALESCE(e.thread_id, -e.id)) FILTER (
+              WHERE e.is_read = false
+                AND lower(coalesce(e.sender, '')) NOT LIKE '%' || lower(a.email) || '%'
+                AND NOT ('SPAM' = ANY(e.labels))
+                AND NOT ('DRAFT' = ANY(e.labels))
+                AND NOT ('CATEGORY_PROMOTIONS' = ANY(e.labels))
+                AND (a.provider <> 'google' OR 'INBOX' = ANY(e.labels))
+            )::BIGINT
+          ) AS unread
+          FROM email_accounts a
+          LEFT JOIN emails e ON e.account_id = a.id
+          WHERE a.user_id = $1
+          GROUP BY a.id, a.email, a.provider_unread_count
+        ) t
+        "#,
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+}
+
 #[instrument(target = "db", skip(pool), fields(user_id))]
 pub async fn load_account_summaries_for_user(pool: &PgPool, user_id: i32) -> Result<Vec<Account>> {
     // `provider_unread_count` is authoritative and refreshed every sync tick.
@@ -212,7 +246,8 @@ pub async fn load_account_summaries_for_user(pool: &PgPool, user_id: i32) -> Res
     // first sync and for shared inboxes whose provider count isn't refreshed per
     // member. It excludes SPAM and DRAFT to match what Gmail's labels.get reports
     // for INBOX, and self-sent mail, which would otherwise inflate the badge.
-    // For Gmail it counts only INBOX-labelled mail, as the inbox list does.
+    // For Gmail it counts only INBOX-labelled mail, as the inbox list does, and
+    // leaves out Promotions, as `refresh_provider_unread_count` does.
     let accounts = sqlx::query_as::<_, Account>(
         r#"
         SELECT
@@ -226,6 +261,7 @@ pub async fn load_account_summaries_for_user(pool: &PgPool, user_id: i32) -> Res
                 AND lower(coalesce(e.sender, '')) NOT LIKE '%' || lower(a.email) || '%'
                 AND NOT ('SPAM' = ANY(e.labels))
                 AND NOT ('DRAFT' = ANY(e.labels))
+                AND NOT ('CATEGORY_PROMOTIONS' = ANY(e.labels))
                 AND (a.provider <> 'google' OR 'INBOX' = ANY(e.labels))
             )::BIGINT
           ) AS unread_count,

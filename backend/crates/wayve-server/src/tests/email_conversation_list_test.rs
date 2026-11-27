@@ -588,6 +588,105 @@ mod tests {
         cleanup(&pool, &[me.user]).await;
     }
 
+    // Promotions stay out of the unread badge, on every client and on the home
+    // dashboard, and list rows say which are promotions so clients can leave
+    // the badge alone when one is read.
+    #[actix_web::test]
+    #[serial_test::serial]
+    async fn promotions_are_left_out_of_the_unread_badge() {
+        let pool = test_pool().await;
+        let me = mailbox(&pool).await;
+        let from = "Shop <deals@x.com>";
+        let unread = |id: i32| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query("UPDATE emails SET is_read = FALSE WHERE id = $1")
+                    .bind(id)
+                    .execute(&pool)
+                    .await
+                    .unwrap_or_else(|e| panic!("mark unread: {e}"));
+            }
+        };
+
+        let personal = email(
+            &pool,
+            me.account,
+            None,
+            from,
+            &["INBOX"],
+            "2026-09-01 09:00",
+        )
+        .await;
+        let promo = email(
+            &pool,
+            me.account,
+            None,
+            from,
+            &["INBOX", "CATEGORY_PROMOTIONS"],
+            "2026-09-02 09:00",
+        )
+        .await;
+        unread(personal).await;
+        unread(promo).await;
+
+        // No Gmail figure yet (provider_unread_count NULL): the local count.
+        let total = crate::email::account::inbox_unread_total(&pool, me.user)
+            .await
+            .unwrap_or_else(|e| panic!("total: {e}"));
+        assert_eq!(total, 1, "only the non-promotion unread counts");
+
+        // Once sync stores Gmail's own figure, that wins.
+        sqlx::query("UPDATE email_accounts SET provider_unread_count = 7 WHERE id = $1")
+            .bind(me.account)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("provider count: {e}"));
+        let total = crate::email::account::inbox_unread_total(&pool, me.user)
+            .await
+            .unwrap_or_else(|e| panic!("total: {e}"));
+        assert_eq!(total, 7);
+
+        // List rows carry the flag, per email and per conversation.
+        for grouped in [false, true] {
+            let rows = list(&pool, filters(me.user, me.account, "inbox", grouped)).await;
+            let flag = |id: i32| {
+                rows.iter()
+                    .find(|r| r.id == id)
+                    .map(|r| r.is_promotion)
+                    .unwrap_or_else(|| panic!("row {id} missing (grouped={grouped})"))
+            };
+            assert!(flag(promo), "grouped={grouped}");
+            assert!(!flag(personal), "grouped={grouped}");
+        }
+
+        // The home dashboard shows the badge's figure and no promotion preview.
+        let app = actix_test::init_service(
+            App::new()
+                .app_data(web::Data::new(pool.clone()))
+                .service(crate::home::handler::home_inbox),
+        )
+        .await;
+        let body: serde_json::Value = actix_test::call_and_read_body_json(
+            &app,
+            actix_test::TestRequest::get()
+                .uri("/home/inbox")
+                .insert_header((
+                    "Authorization",
+                    format!("Bearer {}", jwt_for(me.user, &me.user_email)),
+                ))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(body["unread_count"], 7);
+        let preview: Vec<i64> = body["preview"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|p| p["id"].as_i64()).collect())
+            .unwrap_or_default();
+        assert_eq!(preview, vec![i64::from(personal)]);
+
+        cleanup(&pool, &[me.user]).await;
+    }
+
     // Sync pulls all of Gmail, so archived and filter-skipped mail is stored
     // too. Only INBOX-labelled Gmail mail belongs in the Inbox and its chips,
     // as in Gmail; a provider without labels (IMAP) keeps the sender rule.
