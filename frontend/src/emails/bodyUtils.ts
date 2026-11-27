@@ -59,6 +59,15 @@ type ParsedWayveEnvelope =
     };
 
 function parseWayveEncryptedBody(body: string): ParsedWayveEnvelope | null {
+  // Fast path for ordinary mail. normalizeEmailBody parses the whole HTML into
+  // a DOM and rewrites it, which for a 100-200 KB newsletter held the email
+  // open for 0.7-2 s on the main thread. A sealed envelope always carries the
+  // prefix in its raw text (HTML-wrapped or not), so a body without it can't
+  // be one.
+  if (!body.includes(WAYVE_SECURE_PREFIX)) {
+    return null;
+  }
+
   const trimmed = normalizeEmailBody(body).trim();
 
   if (!trimmed.startsWith(WAYVE_SECURE_PREFIX)) {
