@@ -24,25 +24,21 @@ pub type EmailHeader = (
     String,
 );
 
-/// Stamps Gmail's INBOX unread count, minus Promotions, onto
-/// `email_accounts.provider_unread_count`. It is the unread CONVERSATION count
-/// (`threadsUnread`), which is what Gmail's own inbox badge shows and what the
-/// inbox list (one row per conversation) displays. Without it the sidebar badge would
-/// only count locally-synced mail, so it would appear to climb as the user
-/// paginates older mail. Promotions are left out so the badge counts mail worth
-/// opening. Best-effort: a stale count beats failing the sync.
+/// Stamps the unread conversations in Gmail's Primary inbox tab onto
+/// `email_accounts.provider_unread_count`: what Gmail's own Primary badge shows,
+/// with Promotions, Social, Updates and Forums left out so the badge counts mail
+/// worth opening. Without it the sidebar badge would only count locally-synced
+/// mail, so it would appear to climb as the user paginates older mail.
+/// Best-effort: when Gmail can't answer, the stored count stays as it was,
+/// since a stale count beats failing the sync.
 pub async fn refresh_provider_unread_count(
     pool: &PgPool,
     account_id: i32,
     token: &str,
 ) -> anyhow::Result<()> {
-    let Some(inbox) = label_threads_unread(account_id, token, "INBOX").await? else {
+    let Some(unread) = primary_threads_unread(account_id, token).await? else {
         return Ok(());
     };
-    // No Promotions figure (categories off, or the call failed): count the
-    // whole inbox rather than skip the update.
-    let promotions = label_threads_unread(account_id, token, "CATEGORY_PROMOTIONS").await?;
-    let unread = unread_without_promotions(inbox, promotions);
     sqlx::query("UPDATE email_accounts SET provider_unread_count = $1 WHERE id = $2")
         .bind(unread)
         .bind(account_id)
@@ -51,41 +47,59 @@ pub async fn refresh_provider_unread_count(
     Ok(())
 }
 
-/// One Gmail label's unread conversation count (`labels.get` → `threadsUnread`),
-/// or None when Gmail doesn't answer with one.
-async fn label_threads_unread(
-    account_id: i32,
-    token: &str,
-    label: &str,
-) -> anyhow::Result<Option<i64>> {
+/// Gmail search for the Primary tab's unread conversations, as Gmail's own
+/// badge counts them.
+const PRIMARY_UNREAD_QUERY: &str = "in:inbox is:unread category:primary";
+
+/// Page size and page cap for counting them. Counting lists the conversation
+/// ids, since the category labels' `threadsUnread` also counts archived mail,
+/// so subtracting them from INBOX comes out low. Past the cap the badge stays
+/// at the cap.
+const PRIMARY_UNREAD_PAGE_SIZE: usize = 500;
+const PRIMARY_UNREAD_MAX_PAGES: usize = 10;
+
+/// The number of unread Primary-tab conversations, or None when Gmail
+/// doesn't answer.
+async fn primary_threads_unread(account_id: i32, token: &str) -> anyhow::Result<Option<i32>> {
     let url = format!(
-        "{}/gmail/v1/users/me/labels/{label}",
+        "{}/gmail/v1/users/me/threads",
         crate::external::gmail_api_base()
     );
-    let res = HTTP_CLIENT.get(&url).bearer_auth(token).send().await?;
-    if !res.status().is_success() {
-        warn!(
-            target: "worker",
-            account_id,
-            label,
-            status = %res.status(),
-            "labels.get returned non-success"
-        );
-        return Ok(None);
+    let page_size = PRIMARY_UNREAD_PAGE_SIZE.to_string();
+    let mut total = 0usize;
+    let mut page_token: Option<String> = None;
+    for _ in 0..PRIMARY_UNREAD_MAX_PAGES {
+        let mut query = vec![
+            ("q", PRIMARY_UNREAD_QUERY),
+            ("maxResults", page_size.as_str()),
+            ("fields", "threads/id,nextPageToken"),
+        ];
+        if let Some(next) = page_token.as_deref() {
+            query.push(("pageToken", next));
+        }
+        let res = HTTP_CLIENT
+            .get(&url)
+            .query(&query)
+            .bearer_auth(token)
+            .send()
+            .await?;
+        if !res.status().is_success() {
+            warn!(
+                target: "worker",
+                account_id,
+                status = %res.status(),
+                "threads.list for the Primary unread count returned non-success"
+            );
+            return Ok(None);
+        }
+        let body: Value = res.json().await?;
+        total += body["threads"].as_array().map_or(0, Vec::len);
+        page_token = body["nextPageToken"].as_str().map(str::to_string);
+        if page_token.is_none() {
+            break;
+        }
     }
-    let body: Value = res.json().await?;
-    Ok(body.get("threadsUnread").and_then(|v| {
-        v.as_i64()
-            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
-    }))
-}
-
-/// Inbox unread minus Promotions unread, clamped to the INTEGER column.
-/// Gmail's Promotions count also includes unread promotions archived out of the
-/// inbox, so this can only come out slightly low, never high; never below zero.
-fn unread_without_promotions(inbox: i64, promotions: Option<i64>) -> i32 {
-    let unread = inbox.saturating_sub(promotions.unwrap_or(0).max(0));
-    i32::try_from(unread.clamp(0, i32::MAX as i64)).unwrap_or(0)
+    Ok(Some(i32::try_from(total).unwrap_or(i32::MAX)))
 }
 
 /// The headers every metadata fetch asks for. Message-Id / References /
@@ -1695,30 +1709,5 @@ mod github_pr_label_tests {
     fn survives_a_message_with_no_headers() {
         assert_eq!(github_pr_label(&json!({})), None);
         assert_eq!(github_pr_label(&json!({ "payload": {} })), None);
-    }
-}
-
-#[cfg(test)]
-mod unread_badge_tests {
-    use super::unread_without_promotions;
-
-    #[test]
-    fn promotions_are_left_out_of_the_inbox_badge() {
-        assert_eq!(unread_without_promotions(2301, Some(1054)), 1247);
-        assert_eq!(unread_without_promotions(12, Some(7)), 5);
-    }
-
-    #[test]
-    fn no_promotions_figure_counts_the_whole_inbox() {
-        assert_eq!(unread_without_promotions(6, None), 6);
-    }
-
-    #[test]
-    fn never_negative_and_never_overflows() {
-        // Archived unread promotions can outnumber the inbox's.
-        assert_eq!(unread_without_promotions(3, Some(10)), 0);
-        assert_eq!(unread_without_promotions(5, Some(-4)), 5);
-        assert_eq!(unread_without_promotions(i64::MAX, None), i32::MAX);
-        assert_eq!(unread_without_promotions(-1, None), 0);
     }
 }

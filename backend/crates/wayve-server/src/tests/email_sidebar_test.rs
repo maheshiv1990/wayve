@@ -62,8 +62,12 @@ mod tests {
 
         email(&pool, mine, &["INBOX"], false).await;
         email(&pool, mine, &["INBOX"], true).await;
-        // An unread promotion in the inbox: counted on Promotions, not Inbox.
+        // Unread inbox mail in the other Gmail tabs: counted on their own
+        // folders, not on Inbox.
         email(&pool, mine, &["INBOX", "CATEGORY_PROMOTIONS"], false).await;
+        email(&pool, mine, &["INBOX", "CATEGORY_SOCIAL"], false).await;
+        email(&pool, mine, &["INBOX", "CATEGORY_UPDATES"], false).await;
+        email(&pool, mine, &["INBOX", "CATEGORY_FORUMS"], false).await;
         let labelled = email(&pool, mine, &["Label_1"], false).await;
         email(&pool, mine, &["Label_1", "TRASH"], false).await;
         email(&pool, mine, &["DRAFT"], true).await;
@@ -98,7 +102,7 @@ mod tests {
 
         assert_eq!(
             body["counts"]["inbox"], 1,
-            "unread inbox mail, promotions left out"
+            "unread inbox mail, other tabs left out"
         );
         assert_eq!(
             body["counts"]["promotions"], 1,

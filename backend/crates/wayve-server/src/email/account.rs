@@ -207,8 +207,8 @@ pub async fn load_user_email_accounts_for_older_sync(
 
 /// Unread inbox conversations across the user's own mailboxes: the Inbox badge
 /// on every client and the home dashboard. Sums the same per-account figure as
-/// `load_account_summaries_for_user`'s `unread_count` (Gmail's own INBOX count
-/// minus Promotions, else a local count with the same exclusions), so the badge
+/// `load_account_summaries_for_user`'s `unread_count` (Gmail's own count for the
+/// Primary tab, else a local count with the same exclusions), so the badge
 /// always equals "All mailboxes".
 #[instrument(target = "db", skip(pool), fields(user_id))]
 pub async fn inbox_unread_total(pool: &PgPool, user_id: i32) -> sqlx::Result<i64> {
@@ -223,7 +223,7 @@ pub async fn inbox_unread_total(pool: &PgPool, user_id: i32) -> sqlx::Result<i64
                 AND NOT ('SPAM' = ANY(e.labels))
                 AND NOT ('DRAFT' = ANY(e.labels))
                 AND NOT ('TRASH' = ANY(e.labels))
-                AND NOT ('CATEGORY_PROMOTIONS' = ANY(e.labels))
+                AND NOT (e.labels && ARRAY['CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS'])
                 -- The Inbox folder's rule (email::repo, folder "inbox"), so this
                 -- equals that folder's count: INBOX-labelled, or for a mailbox
                 -- without labels (not Gmail) not sent from its own address.
@@ -250,7 +250,7 @@ pub async fn load_account_summaries_for_user(pool: &PgPool, user_id: i32) -> Res
     // `provider_unread_count` is authoritative and refreshed every sync tick.
     // The local COUNT is only a fallback, for the window between account-add and
     // first sync and for shared inboxes whose provider count isn't refreshed per
-    // member. It counts what the Inbox folder lists, Promotions left out (see
+    // member. It counts what the Inbox folder lists, Primary tab only (see
     // the filter's comment), so the mailbox badge equals that folder's count.
     let accounts = sqlx::query_as::<_, Account>(
         r#"
@@ -265,7 +265,7 @@ pub async fn load_account_summaries_for_user(pool: &PgPool, user_id: i32) -> Res
                 AND NOT ('SPAM' = ANY(e.labels))
                 AND NOT ('DRAFT' = ANY(e.labels))
                 AND NOT ('TRASH' = ANY(e.labels))
-                AND NOT ('CATEGORY_PROMOTIONS' = ANY(e.labels))
+                AND NOT (e.labels && ARRAY['CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS'])
                 -- The Inbox folder's rule (email::repo, folder "inbox"), so this
                 -- equals that folder's count: INBOX-labelled, or for a mailbox
                 -- without labels (not Gmail) not sent from its own address.

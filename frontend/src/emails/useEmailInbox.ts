@@ -470,9 +470,9 @@ export function useEmailInbox(
     );
 
     // Decrement the sidebar unread badge optimistically. The authoritative
-    // count arrives with the next /api/accounts fetch. Promotions aren't in
-    // the badge, so reading one leaves it alone.
-    if (unreadDrop > 0 && email.account_id != null && !email.is_promotion) {
+    // count arrives with the next /api/accounts fetch. Mail outside Primary
+    // isn't in the badge, so reading it leaves the badge alone.
+    if (unreadDrop > 0 && email.account_id != null && !email.outside_primary) {
       setAccounts((prev) =>
         prev.map((acc) =>
           acc.id === email.account_id
@@ -652,8 +652,8 @@ export function useEmailInbox(
       prev.map((email) => {
         if (!idSet.has(email.id)) return email;
         const drop = email.unread_count ?? (email.is_read === false ? 1 : 0);
-        // Promotions aren't in the badge, so they don't lower it.
-        if (drop > 0 && email.account_id != null && !email.is_promotion) {
+        // Mail outside Primary isn't in the badge, so it doesn't lower it.
+        if (drop > 0 && email.account_id != null && !email.outside_primary) {
           unreadByAccount.set(
             email.account_id,
             (unreadByAccount.get(email.account_id) ?? 0) + drop
@@ -706,8 +706,8 @@ export function useEmailInbox(
     setEmails((prev) =>
       prev.map((email) => {
         if (email.id !== id) return email;
-        // Promotions aren't in the badge, so marking one unread doesn't raise it.
-        if (email.is_read !== false && !email.is_promotion) {
+        // Mail outside Primary isn't in the badge, so marking it unread doesn't raise it.
+        if (email.is_read !== false && !email.outside_primary) {
           accountId = email.account_id ?? null;
         }
         return {

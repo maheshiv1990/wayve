@@ -143,6 +143,7 @@ mod tests {
             }
         };
         let promo = mail(&["INBOX", "CATEGORY_PROMOTIONS"]).await;
+        let update = mail(&["INBOX", "CATEGORY_UPDATES"]).await;
         let normal = mail(&["INBOX"]).await;
 
         let app = actix_test::init_service(
@@ -172,6 +173,22 @@ mod tests {
         let resp = actix_test::call_service(&app, call("unread", promo)).await;
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(stored_count(&pool, account).await, Some(5), "both ways");
+
+        // Updates (like Social and Forums) are outside Primary too.
+        let resp = actix_test::call_service(&app, call("read", update)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            stored_count(&pool, account).await,
+            Some(5),
+            "an update leaves it"
+        );
+        let resp = actix_test::call_service(&app, call("unread", update)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            stored_count(&pool, account).await,
+            Some(5),
+            "both ways, update"
+        );
 
         let resp = actix_test::call_service(&app, call("read", normal)).await;
         assert_eq!(resp.status(), StatusCode::OK);

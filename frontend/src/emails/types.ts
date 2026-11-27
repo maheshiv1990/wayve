@@ -36,10 +36,11 @@ export interface EmailItem {
   // A meeting invitation (or its update, cancellation or reply). The card in
   // the reading pane loads the meeting itself (getEmailInvite).
   is_invite?: boolean;
-  // In Gmail's Promotions. Promotions don't count toward the inbox's unread
-  // badge, so reading one leaves the badge as it is. For a conversation, its
-  // latest message's.
-  is_promotion?: boolean;
+  // Gmail filed it outside the Primary tab (Promotions, Social, Updates or
+  // Forums). Such mail doesn't count toward the inbox's unread badge, so
+  // reading it leaves the badge as it is. For a conversation, its latest
+  // message's.
+  outside_primary?: boolean;
   starred_ids?: number[];
   // Snooze (Fluxze only). Set while snoozed and kept after it runs out;
   // `sort_at` is the list's order and paging cursor: `created_at`, or when the

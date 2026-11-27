@@ -276,7 +276,7 @@ pub async fn get_emails(
                 "unread_ids": row.unread_ids,
                 "is_starred": row.is_starred,
                 "is_invite": row.is_invite,
-                "is_promotion": row.is_promotion,
+                "outside_primary": row.outside_primary,
                 "starred_ids": row.starred_ids,
                 "snoozed_until": row.snoozed_until.map(utc),
                 "sort_at": row.sort_at.map(utc),
@@ -960,8 +960,8 @@ pub async fn get_all_email_attachments(req: HttpRequest, pool: web::Data<PgPool>
 /// Unread inbox count across the caller's accounts, powering the nav badge.
 ///
 /// Must stay in sync with the per-account `unread_count` in `email::account`: prefer
-/// the provider's authoritative `provider_unread_count` (INBOX only, Promotions left
-/// out), falling back to a local COUNT that excludes SPAM, DRAFT, Promotions and
+/// the provider's authoritative `provider_unread_count` (Gmail's Primary tab only),
+/// falling back to a local COUNT that excludes SPAM, DRAFT, the other tabs and
 /// self-sent mail before the first sync (and, for Gmail, anything not labelled INBOX).
 /// Summing per account is what makes this badge equal the "All Accounts" badge.
 #[get("/emails/unread-count")]
@@ -1055,8 +1055,8 @@ pub async fn mark_email_read(
         // message left. GREATEST clamps at zero, since a stale cached count
         // could otherwise go negative. Only a stored provider count moves:
         // while it's NULL the badge is a live local count that already sees
-        // this read (COALESCE to 0 here used to pin that badge at 0). And a
-        // promotion isn't in the count, so reading one leaves it alone.
+        // this read (COALESCE to 0 here used to pin that badge at 0). And mail
+        // outside Primary isn't in the count, so reading it leaves it alone.
         let thread_id: Option<i32> = row.try_get("thread_id").ok().flatten();
         sqlx::query(
             "UPDATE email_accounts \
@@ -1064,7 +1064,7 @@ pub async fn mark_email_read(
              WHERE id = $1 \
                AND provider_unread_count IS NOT NULL \
                AND NOT EXISTS (SELECT 1 FROM emails \
-                     WHERE id = $3 AND 'CATEGORY_PROMOTIONS' = ANY(labels)) \
+                     WHERE id = $3 AND labels && ARRAY['CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS']) \
                AND ($2::INTEGER IS NULL OR NOT EXISTS ( \
                      SELECT 1 FROM emails \
                       WHERE account_id = $1 AND thread_id = $2 AND is_read = FALSE))",
@@ -1257,7 +1257,7 @@ pub async fn mark_email_unread(
         // Bump the cached unread count back up to mirror the reversal, but only
         // when this makes the conversation unread: it counts conversations, so
         // one that already had another unread message is already counted. As on
-        // read, only a stored provider count moves, and never for a promotion.
+        // read, only a stored provider count moves, and never for mail outside Primary.
         let thread_id: Option<i32> = row.try_get("thread_id").ok().flatten();
         sqlx::query(
             "UPDATE email_accounts \
@@ -1265,7 +1265,7 @@ pub async fn mark_email_unread(
              WHERE id = $1 \
                AND provider_unread_count IS NOT NULL \
                AND NOT EXISTS (SELECT 1 FROM emails \
-                     WHERE id = $3 AND 'CATEGORY_PROMOTIONS' = ANY(labels)) \
+                     WHERE id = $3 AND labels && ARRAY['CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS']) \
                AND ($2::INTEGER IS NULL OR NOT EXISTS ( \
                      SELECT 1 FROM emails \
                       WHERE account_id = $1 AND thread_id = $2 AND is_read = FALSE \
@@ -1558,7 +1558,7 @@ pub async fn get_email_thread(
                 "is_read": row.is_read,
                 "is_starred": row.is_starred,
                 "is_invite": row.is_invite,
-                "is_promotion": row.is_promotion,
+                "outside_primary": row.outside_primary,
                 "created_at": created_at,
                 "is_shared": row.is_shared,
                 "shared_label": row.shared_label,
