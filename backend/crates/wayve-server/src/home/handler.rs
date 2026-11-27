@@ -168,23 +168,21 @@ pub async fn home_today(
 
 #[allow(clippy::disallowed_methods)]
 async fn load_inbox(pool: &PgPool, user_id: i32) -> Result<InboxSummary, sqlx::Error> {
-    // Unread COUNT + 5-row preview both hit the same partial index
-    // (`emails (account_id, created_at DESC) WHERE is_read=false`).
-    // Running them in parallel halves wall time vs. sequential.
+    // The unread total and the 5-row preview run in parallel; the preview hits
+    // the partial index `emails (account_id, created_at DESC) WHERE is_read=false`.
     let (unread_count, unread_rows) = tokio::try_join!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*)
-             FROM emails e
-             JOIN email_accounts a ON a.id = e.account_id
-             WHERE a.user_id = $1 AND e.is_read = false",
-        )
-        .bind(user_id)
-        .fetch_one(pool),
+        // The same figure as the Inbox badge: unread inbox conversations,
+        // Promotions, spam and drafts left out.
+        crate::email::account::inbox_unread_total(pool, user_id),
         sqlx::query(
             "SELECT e.id, e.sender, e.subject, e.subject_iv, e.subject_encrypted, e.created_at
              FROM emails e
              JOIN email_accounts a ON a.id = e.account_id
              WHERE a.user_id = $1 AND e.is_read = false
+               AND NOT ('SPAM' = ANY(e.labels))
+               AND NOT ('DRAFT' = ANY(e.labels))
+               AND NOT ('CATEGORY_PROMOTIONS' = ANY(e.labels))
+               AND (a.provider <> 'google' OR 'INBOX' = ANY(e.labels))
              ORDER BY e.created_at DESC
              LIMIT 5",
         )

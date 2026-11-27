@@ -276,6 +276,7 @@ pub async fn get_emails(
                 "unread_ids": row.unread_ids,
                 "is_starred": row.is_starred,
                 "is_invite": row.is_invite,
+                "is_promotion": row.is_promotion,
                 "starred_ids": row.starred_ids,
                 "snoozed_until": row.snoozed_until.map(utc),
                 "sort_at": row.sort_at.map(utc),
@@ -959,39 +960,16 @@ pub async fn get_all_email_attachments(req: HttpRequest, pool: web::Data<PgPool>
 /// Unread inbox count across the caller's accounts, powering the nav badge.
 ///
 /// Must stay in sync with the per-account `unread_count` in `email::account`: prefer
-/// the provider's authoritative `provider_unread_count` (INBOX only), falling back to
-/// a local COUNT that excludes SPAM, DRAFT, and self-sent mail before the first sync
-/// (and, for Gmail, anything not labelled INBOX).
+/// the provider's authoritative `provider_unread_count` (INBOX only, Promotions left
+/// out), falling back to a local COUNT that excludes SPAM, DRAFT, Promotions and
+/// self-sent mail before the first sync (and, for Gmail, anything not labelled INBOX).
 /// Summing per account is what makes this badge equal the "All Accounts" badge.
 #[get("/emails/unread-count")]
 #[instrument(target = "http", skip(req, pool))]
 pub async fn get_unread_count(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
     let user_id = get_user_id_from_request(&req).ok_or(AppError::Unauthorized)?;
 
-    let count: i64 = sqlx::query_scalar(
-        r#"
-        SELECT COALESCE(SUM(unread), 0)::BIGINT
-        FROM (
-          SELECT COALESCE(
-            a.provider_unread_count::BIGINT,
-            COUNT(DISTINCT COALESCE(e.thread_id, -e.id)) FILTER (
-              WHERE e.is_read = false
-                AND lower(coalesce(e.sender, '')) NOT LIKE '%' || lower(a.email) || '%'
-                AND NOT ('SPAM' = ANY(e.labels))
-                AND NOT ('DRAFT' = ANY(e.labels))
-                AND (a.provider <> 'google' OR 'INBOX' = ANY(e.labels))
-            )::BIGINT
-          ) AS unread
-          FROM email_accounts a
-          LEFT JOIN emails e ON e.account_id = a.id
-          WHERE a.user_id = $1
-          GROUP BY a.id, a.email, a.provider_unread_count
-        ) t
-        "#,
-    )
-    .bind(user_id)
-    .fetch_one(pool.get_ref())
-    .await?;
+    let count = crate::email::account::inbox_unread_total(pool.get_ref(), user_id).await?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "count": count })))
 }
@@ -1075,18 +1053,25 @@ pub async fn mark_email_read(
         // without waiting for the next sync. The count is of unread
         // conversations, so it drops only once the conversation has no unread
         // message left. GREATEST clamps at zero, since a stale cached count
-        // could otherwise go negative.
+        // could otherwise go negative. Only a stored provider count moves:
+        // while it's NULL the badge is a live local count that already sees
+        // this read (COALESCE to 0 here used to pin that badge at 0). And a
+        // promotion isn't in the count, so reading one leaves it alone.
         let thread_id: Option<i32> = row.try_get("thread_id").ok().flatten();
         sqlx::query(
             "UPDATE email_accounts \
-             SET provider_unread_count = GREATEST(COALESCE(provider_unread_count, 0) - 1, 0) \
+             SET provider_unread_count = GREATEST(provider_unread_count - 1, 0) \
              WHERE id = $1 \
+               AND provider_unread_count IS NOT NULL \
+               AND NOT EXISTS (SELECT 1 FROM emails \
+                     WHERE id = $3 AND 'CATEGORY_PROMOTIONS' = ANY(labels)) \
                AND ($2::INTEGER IS NULL OR NOT EXISTS ( \
                      SELECT 1 FROM emails \
                       WHERE account_id = $1 AND thread_id = $2 AND is_read = FALSE))",
         )
         .bind(account_id)
         .bind(thread_id)
+        .bind(email_id)
         .execute(pool.get_ref())
         .await
         .ok();
@@ -1271,12 +1256,16 @@ pub async fn mark_email_unread(
 
         // Bump the cached unread count back up to mirror the reversal, but only
         // when this makes the conversation unread: it counts conversations, so
-        // one that already had another unread message is already counted.
+        // one that already had another unread message is already counted. As on
+        // read, only a stored provider count moves, and never for a promotion.
         let thread_id: Option<i32> = row.try_get("thread_id").ok().flatten();
         sqlx::query(
             "UPDATE email_accounts \
-             SET provider_unread_count = COALESCE(provider_unread_count, 0) + 1 \
+             SET provider_unread_count = provider_unread_count + 1 \
              WHERE id = $1 \
+               AND provider_unread_count IS NOT NULL \
+               AND NOT EXISTS (SELECT 1 FROM emails \
+                     WHERE id = $3 AND 'CATEGORY_PROMOTIONS' = ANY(labels)) \
                AND ($2::INTEGER IS NULL OR NOT EXISTS ( \
                      SELECT 1 FROM emails \
                       WHERE account_id = $1 AND thread_id = $2 AND is_read = FALSE \
@@ -1569,6 +1558,7 @@ pub async fn get_email_thread(
                 "is_read": row.is_read,
                 "is_starred": row.is_starred,
                 "is_invite": row.is_invite,
+                "is_promotion": row.is_promotion,
                 "created_at": created_at,
                 "is_shared": row.is_shared,
                 "shared_label": row.shared_label,
