@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// The chat store, for Settings (where personal accounts set their status).
+/// Nil outside the signed-in app.
+private struct ChatStoreKey: EnvironmentKey {
+    static let defaultValue: ChatStore? = nil
+}
+
+extension EnvironmentValues {
+    var chatStore: ChatStore? {
+        get { self[ChatStoreKey.self] }
+        set { self[ChatStoreKey.self] = newValue }
+    }
+}
+
 /// The Chat tab: your direct messages and channels, most recent first, as in
 /// the web chat's sidebar. Opening one shows its messages.
 struct ChatListView: View {
@@ -15,15 +28,20 @@ struct ChatListView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .refreshable { await store.load() }
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        HStack(spacing: 10) {
-                            statusMenu
-                            // Live messages arrive over this connection.
-                            if store.hasLoaded, !store.isConnected {
-                                Label("Connecting…", systemImage: "wifi.exclamationmark")
-                                    .labelStyle(.titleAndIcon)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                    // Only when there's something to show: an empty item still
+                    // draws its glass circle (personal accounts set their
+                    // status in Settings, so theirs is usually empty).
+                    if !store.statusInSettings || (store.hasLoaded && !store.isConnected) {
+                        ToolbarItem(placement: .topBarLeading) {
+                            HStack(spacing: 10) {
+                                if !store.statusInSettings { statusMenu }
+                                // Live messages arrive over this connection.
+                                if store.hasLoaded, !store.isConnected {
+                                    Label("Connecting…", systemImage: "wifi.exclamationmark")
+                                        .labelStyle(.titleAndIcon)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }

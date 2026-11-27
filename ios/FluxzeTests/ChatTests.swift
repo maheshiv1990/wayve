@@ -65,6 +65,16 @@ final class ChatTests: XCTestCase {
         XCTAssertTrue(store(me("organization")).canSend)
     }
 
+    func testPersonalAccountsSetStatusInSettings() {
+        func me(_ type: String?, scope: String? = nil) -> Me {
+            Me(id: 1, email: "me@x.com", username: nil, accountType: type, scope: scope, currentPlan: nil)
+        }
+        XCTAssertTrue(store(me("personal")).statusInSettings)
+        XCTAssertFalse(store(me("organization_admin")).statusInSettings, "org keeps it on the Chat tab")
+        XCTAssertFalse(store(me("platform_admin")).statusInSettings, "platform keeps it on the Chat tab")
+        XCTAssertFalse(store(me("personal", scope: "organization")).statusInSettings, "the scope wins")
+    }
+
     func testFramesGoOutInTheServerShape() throws {
         let frame = ChatWireMessage(senderId: 1, receiverId: 5, content: "hi", status: "sent", clientId: "abc")
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: ChatStore.frameEncoder.encode(frame)) as? [String: Any])

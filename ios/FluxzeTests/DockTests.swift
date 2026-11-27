@@ -16,6 +16,20 @@ final class DockTests: XCTestCase {
                        [.inbox, .chat, .reviews, .tasks])
     }
 
+    func testPersonalAccountsDefaultToInboxChatCalendarTasks() {
+        let personal = AppArea.available(canSeeCode: true, hasWorkspace: false, personal: true)
+        XCTAssertEqual(personal, [.inbox, .chat, .calendar, .tasks, .reviews, .drive])
+        XCTAssertEqual(Dock.areas(stored: "", available: personal), [.inbox, .chat, .calendar, .tasks])
+        // Reviews and Drive move under ⋯.
+        XCTAssertEqual(personal.filter { !Dock.areas(stored: "", available: personal).contains($0) },
+                       [.reviews, .drive])
+        // A dock the user customized still wins.
+        XCTAssertEqual(Dock.areas(stored: "reviews,inbox", available: personal), [.reviews, .inbox])
+        // Organization and platform accounts keep the old default.
+        XCTAssertEqual(Dock.areas(stored: "", available: AppArea.available(canSeeCode: true, hasWorkspace: true)),
+                       [.inbox, .chat, .reviews, .tasks])
+    }
+
     func testBoardsUseTheirOwnEndpoints() {
         XCTAssertEqual(Board.tasks.path, "/api/tasks")
         XCTAssertEqual(Board.stories.path, "/api/user-stories")

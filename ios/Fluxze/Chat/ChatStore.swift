@@ -44,6 +44,10 @@ final class ChatStore: ObservableObject {
 
     var canSend: Bool { !sendsEncrypted || KeyVault.hasKey }
 
+    /// Personal accounts set their status (Active, Do Not Disturb, Away) in
+    /// Settings; organization and platform accounts keep it on the Chat tab.
+    var statusInSettings: Bool { me?.resolvedScope == "personal" }
+
     // MARK: Loading
 
     private var presencePoll: Task<Void, Never>?
