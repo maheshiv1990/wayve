@@ -6,6 +6,7 @@ struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.emailsStore) private var emailsStore
+    @Environment(\.chatStore) private var chatStore
 
     var body: some View {
         NavigationStack {
@@ -23,6 +24,10 @@ struct SettingsView: View {
                     NavigationLink { EncryptionSettingsView() } label: {
                         Label("Encrypted mail", systemImage: "lock")
                     }
+                }
+
+                if let chatStore, chatStore.statusInSettings {
+                    ChatStatusSection(store: chatStore)
                 }
 
                 if let emailsStore {
@@ -58,6 +63,37 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+}
+
+/// Your chat status (Active, Do Not Disturb, Away), for personal accounts;
+/// organization and platform accounts set it from the Chat tab instead.
+private struct ChatStatusSection: View {
+    @ObservedObject var store: ChatStore
+
+    var body: some View {
+        Section {
+            Picker(selection: Binding(
+                get: { store.myStatus },
+                set: { status in Task { await store.setMyStatus(status) } }
+            )) {
+                ForEach(ChatListView.statuses, id: \.value) { option in
+                    Text(option.label).tag(option.value)
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    PresenceDot(presence: ChatPresence(online: true, lastSeen: nil, status: store.myStatus), size: 10)
+                    Text("Status")
+                }
+            }
+            .accessibilityLabel("Your chat status")
+        } header: {
+            Text("Chat")
+        } footer: {
+            Text("Shown to people you chat with.")
+        }
+        // The status may not be loaded yet if Chat hasn't been opened.
+        .task { await store.refreshPresence() }
     }
 }
 

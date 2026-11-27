@@ -58,6 +58,8 @@ struct MainTabView: View {
     let canSeeCode: Bool
     /// Organization and platform accounts get the workspace's user stories and tickets.
     let hasWorkspace: Bool
+    /// Personal accounts' default dock is Inbox, Chat, Calendar, Tasks.
+    let isPersonal: Bool
     /// Held here, not in the Chat tab, so the unread badge and the live
     /// connection work before the tab is opened.
     @StateObject private var chat: ChatStore
@@ -90,6 +92,8 @@ struct MainTabView: View {
         self.canSeeCode = canSeeCode
         let hasWorkspace = ["organization", "platform"].contains(me?.resolvedScope ?? "")
         self.hasWorkspace = hasWorkspace
+        let isPersonal = me?.resolvedScope == "personal"
+        self.isPersonal = isPersonal
         _chat = StateObject(wrappedValue: ChatStore(api: api, me: me))
         _emails = StateObject(wrappedValue: EmailsStore(
             api: api, userID: me?.id, canAddMailboxes: me?.resolvedScope == "personal"))
@@ -97,11 +101,14 @@ struct MainTabView: View {
         // The app opens on the dock's first area (Inbox, unless it was moved).
         let first = Dock.areas(
             stored: UserDefaults.standard.string(forKey: Dock.storageKey) ?? "",
-            available: AppArea.available(canSeeCode: canSeeCode, hasWorkspace: hasWorkspace)).first
+            available: AppArea.available(
+                canSeeCode: canSeeCode, hasWorkspace: hasWorkspace, personal: isPersonal)).first
         _selection = State(initialValue: .area(first ?? .inbox))
     }
 
-    private var available: [AppArea] { AppArea.available(canSeeCode: canSeeCode, hasWorkspace: hasWorkspace) }
+    private var available: [AppArea] {
+        AppArea.available(canSeeCode: canSeeCode, hasWorkspace: hasWorkspace, personal: isPersonal)
+    }
     private var dock: [AppArea] { Dock.areas(stored: storedDock, available: available) }
     private var overflow: [AppArea] { available.filter { !dock.contains($0) } }
 
@@ -127,6 +134,8 @@ struct MainTabView: View {
         }
         // Settings, opened from any tab, lists and removes mailboxes.
         .environment(\.emailsStore, emails)
+        // …and, for personal accounts, sets the chat status.
+        .environment(\.chatStore, chat)
         .sheet(item: $sheet) { which in
             switch which {
             case .menu:

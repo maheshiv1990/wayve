@@ -43,8 +43,12 @@ enum AppArea: String, CaseIterable, Identifiable {
 extension AppArea {
     /// The areas an account has: guests get no Reviews, and the workspace's
     /// user stories and tickets are for organization and platform accounts.
-    static func available(canSeeCode: Bool, hasWorkspace: Bool) -> [AppArea] {
-        allCases.filter { area in
+    /// The order sets the default dock (its first four): personal accounts
+    /// start with Inbox, Chat, Calendar and Tasks, everyone else with
+    /// `allCases` order.
+    static func available(canSeeCode: Bool, hasWorkspace: Bool, personal: Bool = false) -> [AppArea] {
+        let order = personal ? personalOrder : allCases
+        return order.filter { area in
             switch area {
             case .reviews: canSeeCode
             case .stories, .tickets: hasWorkspace
@@ -52,6 +56,12 @@ extension AppArea {
             }
         }
     }
+
+    /// Inbox, Chat, Calendar, Tasks first; then the rest in `allCases` order.
+    static let personalOrder: [AppArea] = {
+        let first: [AppArea] = [.inbox, .chat, .calendar, .tasks]
+        return first + allCases.filter { !first.contains($0) }
+    }()
 }
 
 enum Dock {
