@@ -298,6 +298,8 @@ pub struct PutBasicKeyInput {
 /// Resolve the caller's user id, or the error response to return. The basic-key
 /// endpoints gate on the presence of `users.private_key_encrypted` rather than
 /// on `recovery_mode`.
+// The error is the ready-made HttpResponse to return (128+ bytes since actix-web 4.20).
+#[allow(clippy::result_large_err)]
 fn require_authed_user(req: &HttpRequest) -> Result<i32, HttpResponse> {
     get_user_id_from_request(req).ok_or_else(|| {
         HttpResponse::Unauthorized()

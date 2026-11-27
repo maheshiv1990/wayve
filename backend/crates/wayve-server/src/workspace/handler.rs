@@ -924,6 +924,8 @@ pub async fn delete_team(
 
 /// Which teams a team-admin context may touch: its own org's (`Some(org)`), or
 /// platform-level ones (`None`). Personal accounts have no teams.
+// The error is the ready-made HttpResponse to return (128+ bytes since actix-web 4.20).
+#[allow(clippy::result_large_err)]
 fn team_owner_org(ctx: &RoleContext) -> Result<Option<i32>, HttpResponse> {
     match ctx.scope {
         Scope::Organization => ctx.organization_id.map(Some).ok_or_else(|| {

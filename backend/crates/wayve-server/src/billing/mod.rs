@@ -32,6 +32,8 @@ use tracing::{error, info};
 use wayve_security::jwt::get_user_id_from_request;
 
 /// Extract the authenticated user id, or an Unauthorized response.
+// The error is the ready-made HttpResponse to return (128+ bytes since actix-web 4.20).
+#[allow(clippy::result_large_err)]
 pub fn current_user(req: &HttpRequest) -> std::result::Result<i32, HttpResponse> {
     get_user_id_from_request(req).ok_or_else(|| HttpResponse::Unauthorized().finish())
 }

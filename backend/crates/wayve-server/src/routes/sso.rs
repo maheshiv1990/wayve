@@ -113,6 +113,8 @@ fn extract_domain(email: &str) -> Option<String> {
     }
 }
 
+// The error is the ready-made HttpResponse to return (128+ bytes since actix-web 4.20).
+#[allow(clippy::result_large_err)]
 fn validate_input(input: &SsoConfigInput, secret_required: bool) -> Result<(), HttpResponse> {
     let issuer = input.issuer_url.trim();
     if !(issuer.starts_with("https://") || issuer.starts_with("http://localhost")) {
@@ -193,6 +195,8 @@ async fn load_config_by_id(pool: &PgPool, id: i32) -> sqlx::Result<Option<SsoCon
     .await
 }
 
+// The error is the ready-made HttpResponse to return (128+ bytes since actix-web 4.20).
+#[allow(clippy::result_large_err)]
 fn decrypt_secret(row: &SsoConfigRow) -> Result<String, HttpResponse> {
     decrypt(&row.client_secret_iv, &row.client_secret_encrypted).map_err(|e| {
         warn!(target: "auth", error = %e, "SSO client_secret decrypt failed");

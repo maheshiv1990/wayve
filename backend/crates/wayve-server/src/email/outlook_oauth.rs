@@ -43,6 +43,8 @@ pub struct OutlookConnectUrlResponse {
     pub url: String,
 }
 
+// The error is the ready-made HttpResponse to return (128+ bytes since actix-web 4.20).
+#[allow(clippy::result_large_err)]
 fn require_credentials() -> std::result::Result<OutlookCredentials, HttpResponse> {
     outlook_credentials().ok_or_else(|| {
         error!(
