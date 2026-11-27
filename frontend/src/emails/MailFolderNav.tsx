@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -172,9 +173,15 @@ export default function MailFolderNav({
     filesActive ||
     MORE_FOLDERS.some((f) => f.folder === activeFolder);
 
+  // Only the newest request may fill the badges. On load the all-accounts
+  // request goes out before the default account is picked, and its slower
+  // reply would otherwise land last and overwrite that account's counts.
+  const latestRequest = useRef(0);
   const refresh = useCallback(async () => {
+    const request = ++latestRequest.current;
     try {
-      setData(await getEmailSidebar(accountId));
+      const next = await getEmailSidebar(accountId);
+      if (request === latestRequest.current) setData(next);
     } catch (err) {
       logger.warn("email sidebar load failed", err);
     }
