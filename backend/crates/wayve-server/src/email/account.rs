@@ -220,11 +220,17 @@ pub async fn inbox_unread_total(pool: &PgPool, user_id: i32) -> sqlx::Result<i64
             a.provider_unread_count::BIGINT,
             COUNT(DISTINCT COALESCE(e.thread_id, -e.id)) FILTER (
               WHERE e.is_read = false
-                AND lower(coalesce(e.sender, '')) NOT LIKE '%' || lower(a.email) || '%'
                 AND NOT ('SPAM' = ANY(e.labels))
                 AND NOT ('DRAFT' = ANY(e.labels))
+                AND NOT ('TRASH' = ANY(e.labels))
                 AND NOT ('CATEGORY_PROMOTIONS' = ANY(e.labels))
-                AND (a.provider <> 'google' OR 'INBOX' = ANY(e.labels))
+                -- The Inbox folder's rule (email::repo, folder "inbox"), so this
+                -- equals that folder's count: INBOX-labelled, or for a mailbox
+                -- without labels (not Gmail) not sent from its own address.
+                -- Keep in step with the other copy in this file.
+                AND ('INBOX' = ANY(e.labels)
+                     OR (a.provider <> 'google'
+                         AND lower(coalesce(e.sender, '')) NOT LIKE '%' || lower(a.email) || '%'))
             )::BIGINT
           ) AS unread
           FROM email_accounts a
@@ -244,10 +250,8 @@ pub async fn load_account_summaries_for_user(pool: &PgPool, user_id: i32) -> Res
     // `provider_unread_count` is authoritative and refreshed every sync tick.
     // The local COUNT is only a fallback, for the window between account-add and
     // first sync and for shared inboxes whose provider count isn't refreshed per
-    // member. It excludes SPAM and DRAFT to match what Gmail's labels.get reports
-    // for INBOX, and self-sent mail, which would otherwise inflate the badge.
-    // For Gmail it counts only INBOX-labelled mail, as the inbox list does, and
-    // leaves out Promotions, as `refresh_provider_unread_count` does.
+    // member. It counts what the Inbox folder lists, Promotions left out (see
+    // the filter's comment), so the mailbox badge equals that folder's count.
     let accounts = sqlx::query_as::<_, Account>(
         r#"
         SELECT
@@ -258,11 +262,17 @@ pub async fn load_account_summaries_for_user(pool: &PgPool, user_id: i32) -> Res
             a.provider_unread_count::BIGINT,
             COUNT(DISTINCT COALESCE(e.thread_id, -e.id)) FILTER (
               WHERE e.is_read = false
-                AND lower(coalesce(e.sender, '')) NOT LIKE '%' || lower(a.email) || '%'
                 AND NOT ('SPAM' = ANY(e.labels))
                 AND NOT ('DRAFT' = ANY(e.labels))
+                AND NOT ('TRASH' = ANY(e.labels))
                 AND NOT ('CATEGORY_PROMOTIONS' = ANY(e.labels))
-                AND (a.provider <> 'google' OR 'INBOX' = ANY(e.labels))
+                -- The Inbox folder's rule (email::repo, folder "inbox"), so this
+                -- equals that folder's count: INBOX-labelled, or for a mailbox
+                -- without labels (not Gmail) not sent from its own address.
+                -- Keep in step with the other copy in this file.
+                AND ('INBOX' = ANY(e.labels)
+                     OR (a.provider <> 'google'
+                         AND lower(coalesce(e.sender, '')) NOT LIKE '%' || lower(a.email) || '%'))
             )::BIGINT
           ) AS unread_count,
           a.is_shared,
@@ -281,7 +291,12 @@ pub async fn load_account_summaries_for_user(pool: &PgPool, user_id: i32) -> Res
                ON m.account_id = a.id AND m.user_id = $1
         WHERE a.user_id = $1 OR m.user_id IS NOT NULL
         GROUP BY a.id, a.email
-        ORDER BY a.is_shared, a.id DESC
+        -- Own mailboxes before shared ones; among them the primary (the
+        -- mailbox at the user's own sign-in address) on top, then newest first.
+        ORDER BY a.is_shared,
+                 (a.user_id = $1 AND lower(a.email) =
+                    lower((SELECT u.email FROM users u WHERE u.id = $1))) DESC,
+                 a.id DESC
         "#,
     )
     .bind(user_id)
