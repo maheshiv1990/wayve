@@ -44,6 +44,7 @@ mod email_label_history_test;
 mod email_labels_create_test;
 mod email_native_read_test;
 mod email_no_false_logout_test;
+mod email_primary_unread_test;
 mod email_provider_isp_test;
 mod email_reply_headers_test;
 mod email_resync_test;

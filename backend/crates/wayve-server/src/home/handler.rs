@@ -172,7 +172,7 @@ async fn load_inbox(pool: &PgPool, user_id: i32) -> Result<InboxSummary, sqlx::E
     // the partial index `emails (account_id, created_at DESC) WHERE is_read=false`.
     let (unread_count, unread_rows) = tokio::try_join!(
         // The same figure as the Inbox badge: unread inbox conversations,
-        // Promotions, spam and drafts left out.
+        // Primary tab only: other tabs, spam and drafts left out.
         crate::email::account::inbox_unread_total(pool, user_id),
         sqlx::query(
             "SELECT e.id, e.sender, e.subject, e.subject_iv, e.subject_encrypted, e.created_at
@@ -181,7 +181,7 @@ async fn load_inbox(pool: &PgPool, user_id: i32) -> Result<InboxSummary, sqlx::E
              WHERE a.user_id = $1 AND e.is_read = false
                AND NOT ('SPAM' = ANY(e.labels))
                AND NOT ('DRAFT' = ANY(e.labels))
-               AND NOT ('CATEGORY_PROMOTIONS' = ANY(e.labels))
+               AND NOT (e.labels && ARRAY['CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS'])
                AND (a.provider <> 'google' OR 'INBOX' = ANY(e.labels))
              ORDER BY e.created_at DESC
              LIMIT 5",

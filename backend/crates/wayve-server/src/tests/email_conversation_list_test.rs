@@ -588,9 +588,10 @@ mod tests {
         cleanup(&pool, &[me.user]).await;
     }
 
-    // Promotions stay out of the unread badge, on every client and on the home
-    // dashboard, and list rows say which are promotions so clients can leave
-    // the badge alone when one is read.
+    // Only the Primary tab counts toward the unread badge: Promotions, Social,
+    // Updates and Forums stay out of it, on every client and on the home
+    // dashboard, and list rows say which mail is outside Primary so clients
+    // can leave the badge alone when it is read.
     #[actix_web::test]
     #[serial_test::serial]
     async fn promotions_are_left_out_of_the_unread_badge() {
@@ -626,6 +627,23 @@ mod tests {
             "2026-09-02 09:00",
         )
         .await;
+        let mut others = Vec::new();
+        for (i, tab) in ["CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS"]
+            .into_iter()
+            .enumerate()
+        {
+            let id = email(
+                &pool,
+                me.account,
+                None,
+                from,
+                &["INBOX", tab],
+                &format!("2026-08-2{i} 09:00"),
+            )
+            .await;
+            unread(id).await;
+            others.push(id);
+        }
         unread(personal).await;
         unread(promo).await;
 
@@ -633,7 +651,7 @@ mod tests {
         let total = crate::email::account::inbox_unread_total(&pool, me.user)
             .await
             .unwrap_or_else(|e| panic!("total: {e}"));
-        assert_eq!(total, 1, "only the non-promotion unread counts");
+        assert_eq!(total, 1, "only the Primary-tab unread counts");
 
         // Mail from the mailbox's own address that sits in a Gmail inbox counts,
         // as in Gmail and as the Inbox folder lists it, so the mailbox badge
@@ -677,10 +695,13 @@ mod tests {
             let flag = |id: i32| {
                 rows.iter()
                     .find(|r| r.id == id)
-                    .map(|r| r.is_promotion)
+                    .map(|r| r.outside_primary)
                     .unwrap_or_else(|| panic!("row {id} missing (grouped={grouped})"))
             };
             assert!(flag(promo), "grouped={grouped}");
+            for &other in &others {
+                assert!(flag(other), "grouped={grouped}");
+            }
             assert!(!flag(personal), "grouped={grouped}");
         }
 

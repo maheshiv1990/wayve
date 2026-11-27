@@ -154,10 +154,11 @@ pub struct EmailListRow {
     /// meeting message (the WAYVE_INVITE label sync stamps on). For a
     /// conversation, any of its messages.
     pub is_invite: bool,
-    /// In Gmail's Promotions category. Promotions don't count toward the
-    /// inbox's unread badge, so clients skip them when adjusting it. For a
-    /// conversation, its latest message's.
-    pub is_promotion: bool,
+    /// Gmail filed it outside the Primary tab (Promotions, Social, Updates or
+    /// Forums). Such mail doesn't count toward the inbox's unread badge, so
+    /// clients skip it when adjusting the badge. For a conversation, its latest
+    /// message's.
+    pub outside_primary: bool,
     pub created_at: Option<NaiveDateTime>,
     /// UTC. The caller's own snooze (`email_snoozes`): set while snoozed, and
     /// kept once it has passed, so `sort_at` can put returned mail at the top.
@@ -230,7 +231,7 @@ const LIST_COLUMNS: &str = r#"
             WHERE ia.email_id = e.id
               AND (ia.mime_type ILIKE 'text/calendar%' OR ia.filename ILIKE '%.ics')
         ) OR 'WAYVE_INVITE' = ANY(e.labels)) AS is_invite,
-        ('CATEGORY_PROMOTIONS' = ANY(e.labels)) AS is_promotion,
+        (e.labels && ARRAY['CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS']) AS outside_primary,
         zs.snoozed_until,
         COALESCE(a.is_shared, FALSE) AS is_shared,
         a.shared_label,
@@ -649,10 +650,10 @@ pub async fn sidebar_counts(
         if folder != "drafts" {
             qb.push(" AND e.is_read IS NOT TRUE ");
         }
-        // The Inbox badge leaves Promotions out, as the mailbox badge does;
-        // they keep their own count on the Promotions folder.
+        // The Inbox badge counts the Primary tab only, as the mailbox badge
+        // does; Promotions, Social, Updates and Forums keep their own folders.
         if folder == "inbox" {
-            qb.push(" AND NOT ('CATEGORY_PROMOTIONS' = ANY(e.labels)) ");
+            qb.push(" AND NOT (e.labels && ARRAY['CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS']) ");
         }
         let n: i64 = qb.build_query_scalar().fetch_one(&mut *tx).await?;
         counts.push((folder.to_string(), n));
@@ -953,7 +954,7 @@ fn push_grouped_list(
                l.inbox_status, l.inbox_assignee_id, l.thread_id,
                g.message_count, g.unread_count, g.message_ids, g.unread_ids,
                g.starred_ids, (cardinality(g.starred_ids) > 0) AS is_starred,
-               l.is_promotion,
+               l.outside_primary,
                l.snoozed_until, pg.sort_at,
                p.p_iv, p.p_enc, p.p_plain, p.p_unread
         FROM page pg JOIN latest l USING (conv_key) JOIN agg g USING (conv_key)
@@ -1023,7 +1024,7 @@ fn map_list_row(row: PgRow) -> EmailListRow {
             .flatten(),
         is_starred: row.try_get::<bool, _>("is_starred").unwrap_or(false),
         is_invite: row.try_get::<bool, _>("is_invite").unwrap_or(false),
-        is_promotion: row.try_get::<bool, _>("is_promotion").unwrap_or(false),
+        outside_primary: row.try_get::<bool, _>("outside_primary").unwrap_or(false),
         snoozed_until: row
             .try_get::<Option<NaiveDateTime>, _>("snoozed_until")
             .ok()
