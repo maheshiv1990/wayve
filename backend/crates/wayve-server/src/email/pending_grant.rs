@@ -199,6 +199,8 @@ fn refusal(status: actix_web::http::StatusCode, code: &str) -> HttpResponse {
     HttpResponse::build(status).json(serde_json::json!({ "code": code, "message": message }))
 }
 
+// The error is the ready-made HttpResponse to return (128+ bytes since actix-web 4.20).
+#[allow(clippy::result_large_err)]
 fn caller(req: &HttpRequest) -> std::result::Result<i32, HttpResponse> {
     get_user_id_from_request(req).ok_or_else(|| {
         HttpResponse::Unauthorized().json(serde_json::json!({ "message": "Missing token" }))

@@ -1727,6 +1727,8 @@ pub async fn admin_create_user(
 /// A founder (`organization_admin`) opens a brand-new organization, so they
 /// become its owner; that grants nothing in the creator's own scope, and the
 /// requested role is not consulted. A personal account has no member row.
+// The error is the ready-made HttpResponse to return (128+ bytes since actix-web 4.20).
+#[allow(clippy::result_large_err)]
 fn new_account_role(
     ctx: &rbac::RoleContext,
     account_type: &str,

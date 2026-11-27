@@ -148,6 +148,8 @@ fn gmail_scope() -> &'static str {
      https://www.googleapis.com/auth/contacts.other.readonly"
 }
 
+// The error is the ready-made HttpResponse to return (128+ bytes since actix-web 4.20).
+#[allow(clippy::result_large_err)]
 fn load_google_client() -> std::result::Result<Value, HttpResponse> {
     let secrets = match try_load_google_secrets() {
         Ok(value) => value,
@@ -164,6 +166,8 @@ pub struct GmailConnectUrlResponse {
     pub url: String,
 }
 
+// The error is the ready-made HttpResponse to return (128+ bytes since actix-web 4.20).
+#[allow(clippy::result_large_err)]
 fn google_client_id(secrets: &Value) -> std::result::Result<&str, HttpResponse> {
     let client_id = match secrets["web"]["client_id"].as_str() {
         Some(value) => value,
