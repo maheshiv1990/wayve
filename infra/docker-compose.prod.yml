@@ -17,30 +17,12 @@ services:
     image: hadal-postgres:prod
     pull_policy: never
     container_name: hadal_postgres_prod
-    # Audit trail in the server log (`docker logs hadal_postgres_prod`):
-    # - every connection and disconnection, with user, database, app and client
-    # - every DDL (CREATE / ALTER / DROP / TRUNCATE) and role or GRANT change,
-    #   via pgaudit, as AUDIT: SESSION lines
-    # Bind parameters are not logged (`log_parameter=off`), and reads and data
-    # writes are not audited, so row data stays out of the log (CASA 6.5.1).
-    # Set passwords with psql's \password, never ALTER ROLE ... PASSWORD
-    # 'plain': the statement text is logged.
-    command:
-      - postgres
-      - -c
-      - shared_preload_libraries=pgaudit
-      - -c
-      - pgaudit.log=ddl,role
-      - -c
-      - pgaudit.log_catalog=off
-      - -c
-      - pgaudit.log_parameter=off
-      - -c
-      - log_connections=on
-      - -c
-      - log_disconnections=on
-      - -c
-      - "log_line_prefix=%m [%p] user=%u db=%d app=%a client=%h "
+    # pgaudit is loaded at startup, the only setting that needs a restart. What
+    # it and Postgres log (connections, DDL, role changes) is set with ALTER
+    # SYSTEM in postgres/migrations/2026-11-postgres-logging.sql and changes
+    # with a reload. Don't add those settings here as `-c` flags: a
+    # command-line flag overrides ALTER SYSTEM.
+    command: ["postgres", "-c", "shared_preload_libraries=pgaudit"]
     # Docker keeps container logs forever by default; cap them at 500 MB.
     logging:
       driver: json-file
