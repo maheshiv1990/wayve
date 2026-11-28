@@ -48,6 +48,9 @@ services:
     volumes:
       - postgres_prod_data:/var/lib/postgresql/data
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      # The server's JSON log files (2026-11-postgres-logging.sql), read by the
+      # email-sync worker into the db_server_logs table.
+      - pg_logs_prod:/var/log/postgresql
     # Only on the internal `data` network: no route to the edge, the frontend
     # or the internet (CASA 4.1.1). See `networks:` at the bottom.
     networks:
@@ -136,9 +139,14 @@ services:
     environment:
       <<: *backend-env
       RWAYVE_ROLE: email-sync-worker
+      # Copies Postgres' connection, failed-login and pgaudit lines into
+      # db_server_logs (observability::db_server_log).
+      DB_SERVER_LOG_DIR: /pg-logs
     volumes:
       - ../client_secret.json:/app/client_secret.json:ro
       - logs_prod:/app/logs
+      # Read-only, and mounted into this container only.
+      - pg_logs_prod:/pg-logs:ro
     # `default` only for outbound calls (Gmail, Outlook); nothing connects in.
     networks:
       - default
@@ -238,6 +246,7 @@ networks:
 
 volumes:
   postgres_prod_data:
+  pg_logs_prod:
   redis_prod_data:
   uploads_prod:
   logs_prod:

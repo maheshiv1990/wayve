@@ -1,0 +1,465 @@
+//! Saves the Postgres server's security log lines in the `db_server_logs` table.
+//!
+//! Production Postgres writes its log as JSON lines (`log_destination =
+//! jsonlog`, see `infra/postgres/migrations/2026-11-postgres-logging.sql`) into
+//! a volume that is mounted read-only into the email-sync worker at
+//! `DB_SERVER_LOG_DIR`. Every [`POLL_INTERVAL`] this worker reads what is new in
+//! each file and keeps only:
+//!
+//! - `connect`: "connection authorized" (user, database, app, client);
+//! - `disconnect`: "disconnection" (with the session length);
+//! - `auth_failed`: a FATAL login failure (SQLSTATE 28P01 / 28000);
+//! - `audit`: pgaudit's `AUDIT:` lines (DDL and role changes).
+//!
+//! Everything else is skipped, and the health check's own connections
+//! (`pg_isready`, every 5 s) too. Only the `message` is copied: a line's
+//! `detail`, `statement` and `hint` can carry row values, so they never reach
+//! the table (CASA 6.5.1), and pgaudit logs no bind parameters.
+//!
+//! How far each file has been read is kept in `db_server_log_cursor`, and a line
+//! is identified by Postgres' own `(session_id, line_num)`, so a restart or a
+//! re-read never duplicates a row. Files are reused weekly
+//! (`postgresql-Mon.json` ...); one that got shorter than its offset was emptied
+//! for the new week and is read from the start. Rows older than
+//! `DB_SERVER_LOG_RETENTION_DAYS` (default 90) are deleted once a day.
+//!
+//! Off when `DB_SERVER_LOG_DIR` is unset (dev, CI).
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, NaiveDateTime, Utc};
+use serde_json::Value;
+use sqlx::PgPool;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tracing::{info, warn};
+
+const POLL_INTERVAL: Duration = Duration::from_secs(10);
+const PRUNE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+/// At most this much of one file per poll, so a backlog is worked off in
+/// steps instead of one huge read.
+const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
+/// Rows per INSERT.
+const BATCH_ROWS: usize = 1_000;
+/// pgaudit puts the whole DDL statement in the message; a huge one is cut.
+const MAX_MESSAGE_CHARS: usize = 4_000;
+
+type IngestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+/// One log line worth saving.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ServerLogLine {
+    pub logged_at: DateTime<Utc>,
+    pub kind: &'static str,
+    pub severity: Option<String>,
+    pub db_user: Option<String>,
+    pub db_name: Option<String>,
+    pub application: Option<String>,
+    pub client: Option<String>,
+    pub pid: Option<i32>,
+    pub message: String,
+    pub session_id: String,
+    pub line_num: i64,
+}
+
+/// Start the ingester when `DB_SERVER_LOG_DIR` is set; otherwise do nothing.
+pub fn spawn(pool: PgPool) {
+    let Some(dir) = crate::config::db_server_log_dir() else {
+        return;
+    };
+    let retention_days = crate::config::db_server_log_retention_days();
+    tokio::spawn(async move {
+        info!(target: "worker", dir = %dir.display(), retention_days, "db server log ingester started");
+        let mut last_prune: Option<Instant> = None;
+        loop {
+            if let Err(error) = ingest_once(&pool, &dir).await {
+                warn!(target: "worker", %error, "db server log ingest failed");
+            }
+            if last_prune.is_none_or(|at| at.elapsed() >= PRUNE_INTERVAL) {
+                if let Err(error) = prune(&pool, retention_days).await {
+                    warn!(target: "worker", error = ?error, "db server log prune failed");
+                }
+                last_prune = Some(Instant::now());
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    });
+}
+
+/// Classify one JSON log line. `None` for a line that isn't kept, or that isn't
+/// valid JSON with the fields every server line has.
+pub(crate) fn parse_line(line: &str) -> Option<ServerLogLine> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    let text = |key: &str| value.get(key).and_then(Value::as_str);
+    let message = text("message")?;
+    let severity = text("error_severity");
+
+    let kind = if message.starts_with("AUDIT: ") {
+        "audit"
+    } else if message.starts_with("connection authorized:") {
+        "connect"
+    } else if message.starts_with("disconnection:") {
+        "disconnect"
+    } else if severity == Some("FATAL") && matches!(text("state_code"), Some("28P01" | "28000")) {
+        "auth_failed"
+    } else {
+        return None;
+    };
+
+    // On "connection authorized" the app name is only in the message; the
+    // session's `application_name` field is set later.
+    let application = text("application_name")
+        .map(str::to_owned)
+        .or_else(|| application_from_message(message));
+    if matches!(kind, "connect" | "disconnect") && application.as_deref() == Some("pg_isready") {
+        return None;
+    }
+
+    Some(ServerLogLine {
+        logged_at: parse_timestamp(text("timestamp")?)?,
+        kind,
+        severity: severity.map(str::to_owned),
+        db_user: text("user").map(str::to_owned),
+        db_name: text("dbname").map(str::to_owned),
+        application,
+        client: text("remote_host").map(str::to_owned),
+        pid: value
+            .get("pid")
+            .and_then(Value::as_i64)
+            .and_then(|pid| i32::try_from(pid).ok()),
+        message: message.chars().take(MAX_MESSAGE_CHARS).collect(),
+        session_id: text("session_id")?.to_owned(),
+        line_num: value.get("line_num").and_then(Value::as_i64)?,
+    })
+}
+
+/// `application_name=psql` at the end of a "connection authorized" message.
+fn application_from_message(message: &str) -> Option<String> {
+    let (_, rest) = message.split_once("application_name=")?;
+    let name = rest.split_whitespace().next()?;
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The jsonlog timestamp, `2026-11-28 07:35:41.097 UTC` (`log_timezone` is UTC
+/// in the image). Any other zone is refused rather than guessed.
+fn parse_timestamp(raw: &str) -> Option<DateTime<Utc>> {
+    let naive = raw.strip_suffix(" UTC")?;
+    NaiveDateTime::parse_from_str(naive, "%Y-%m-%d %H:%M:%S%.f")
+        .ok()
+        .map(|t| t.and_utc())
+}
+
+/// Read what is new in every log file in `dir` and save the kept lines.
+/// Returns how many lines were kept.
+pub(crate) async fn ingest_once(pool: &PgPool, dir: &Path) -> IngestResult<usize> {
+    let mut kept = 0;
+    for path in log_files(dir).await? {
+        kept += ingest_file(pool, &path).await?;
+    }
+    Ok(kept)
+}
+
+/// The server's JSON log files: regular files named `postgresql-*.json`, so a
+/// stray file or a symlink in the volume is never read.
+async fn log_files(dir: &Path) -> IngestResult<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    // casa-allow: filesystem-path -- `dir` is DB_SERVER_LOG_DIR, set by the operator in compose; no request or user input reaches it
+    let mut entries = tokio::fs::read_dir(dir).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !(name.starts_with("postgresql-") && name.ends_with(".json")) {
+            continue;
+        }
+        if entry.file_type().await?.is_file() {
+            files.push(entry.path());
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+async fn ingest_file(pool: &PgPool, path: &Path) -> IngestResult<usize> {
+    let key = path.to_string_lossy().into_owned();
+    let stored: Option<i64> =
+        sqlx::query_scalar("SELECT byte_offset FROM db_server_log_cursor WHERE file_name = $1")
+            .bind(&key)
+            .fetch_optional(pool)
+            .await?;
+
+    // casa-allow: filesystem-path -- `path` comes only from `log_files`: a regular file named postgresql-*.json listed in the operator-set log directory, never user input
+    let mut file = tokio::fs::File::open(path).await?;
+    let len = file.metadata().await?.len();
+    let mut offset = stored.and_then(|o| u64::try_from(o).ok()).unwrap_or(0);
+    if len < offset {
+        // Emptied for a new week: start over.
+        offset = 0;
+    }
+    if len == offset {
+        return Ok(0);
+    }
+
+    let to_read = (len - offset).min(MAX_READ_BYTES);
+    file.seek(std::io::SeekFrom::Start(offset)).await?;
+    let mut buf = Vec::new();
+    (&mut file).take(to_read).read_to_end(&mut buf).await?;
+
+    // Only whole lines; a half-written last line is read next time. A single
+    // line longer than the read limit is skipped so it can't stall the file.
+    let consumed = match buf.iter().rposition(|&b| b == b'\n') {
+        Some(last) => last + 1,
+        None if to_read == MAX_READ_BYTES => buf.len(),
+        None => return Ok(0),
+    };
+    let rows: Vec<ServerLogLine> = String::from_utf8_lossy(&buf[..consumed])
+        .lines()
+        .filter_map(parse_line)
+        .collect();
+
+    let new_offset = i64::try_from(offset + consumed as u64)?;
+    let mut tx = pool.begin().await?;
+    for batch in rows.chunks(BATCH_ROWS) {
+        insert_batch(&mut tx, batch).await?;
+    }
+    sqlx::query(
+        "INSERT INTO db_server_log_cursor (file_name, byte_offset, updated_at)
+         VALUES ($1, $2, NOW())
+         ON CONFLICT (file_name)
+         DO UPDATE SET byte_offset = EXCLUDED.byte_offset, updated_at = NOW()",
+    )
+    .bind(&key)
+    .bind(new_offset)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(rows.len())
+}
+
+async fn insert_batch(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    rows: &[ServerLogLine],
+) -> Result<(), sqlx::Error> {
+    let column = |f: fn(&ServerLogLine) -> Option<String>| rows.iter().map(f).collect::<Vec<_>>();
+    sqlx::query(
+        "INSERT INTO db_server_logs
+             (logged_at, kind, severity, db_user, db_name, application, client,
+              pid, message, session_id, line_num)
+         SELECT * FROM UNNEST($1::timestamptz[], $2::text[], $3::text[], $4::text[],
+                              $5::text[], $6::text[], $7::text[], $8::int[],
+                              $9::text[], $10::text[], $11::bigint[])
+         ON CONFLICT (session_id, line_num) DO NOTHING",
+    )
+    .bind(rows.iter().map(|r| r.logged_at).collect::<Vec<_>>())
+    .bind(rows.iter().map(|r| r.kind.to_owned()).collect::<Vec<_>>())
+    .bind(column(|r| r.severity.clone()))
+    .bind(column(|r| r.db_user.clone()))
+    .bind(column(|r| r.db_name.clone()))
+    .bind(column(|r| r.application.clone()))
+    .bind(column(|r| r.client.clone()))
+    .bind(rows.iter().map(|r| r.pid).collect::<Vec<_>>())
+    .bind(rows.iter().map(|r| r.message.clone()).collect::<Vec<_>>())
+    .bind(
+        rows.iter()
+            .map(|r| r.session_id.clone())
+            .collect::<Vec<_>>(),
+    )
+    .bind(rows.iter().map(|r| r.line_num).collect::<Vec<_>>())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn prune(pool: &PgPool, retention_days: i32) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM db_server_logs WHERE logged_at < NOW() - make_interval(days => $1)")
+        .bind(retention_days)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::test_pool;
+
+    /// Real `jsonlog` lines from postgres 15.20 + pgaudit 1.7.2, with the
+    /// session id replaced so each test run is isolated.
+    fn sample(session: &str, line_num: i64, body: &str) -> String {
+        format!(
+            r#"{{"timestamp":"2026-11-28 07:35:43.262 UTC","pid":52,"session_id":"{session}","line_num":{line_num},{body},"backend_type":"client backend","query_id":0}}"#
+        )
+    }
+
+    fn connect(session: &str, line: i64, app: &str) -> String {
+        sample(
+            session,
+            line,
+            &format!(
+                r#""user":"rwayve","dbname":"rwayve_prod","remote_host":"172.18.0.5","error_severity":"LOG","message":"connection authorized: user=rwayve database=rwayve_prod application_name={app}""#
+            ),
+        )
+    }
+
+    fn audit(session: &str, line: i64) -> String {
+        sample(
+            session,
+            line,
+            r#""user":"rwayve","dbname":"rwayve_prod","remote_host":"[local]","error_severity":"LOG","message":"AUDIT: SESSION,1,1,DDL,CREATE TABLE,TABLE,public.t,CREATE TABLE t (id int),<not logged>","application_name":"psql""#,
+        )
+    }
+
+    #[test]
+    fn keeps_connections_audit_lines_and_failed_logins() {
+        let line = parse_line(&connect("s1", 2, "psql")).unwrap_or_else(|| panic!("connect kept"));
+        assert_eq!(line.kind, "connect");
+        assert_eq!(line.application.as_deref(), Some("psql"));
+        assert_eq!(line.client.as_deref(), Some("172.18.0.5"));
+        assert_eq!(line.db_user.as_deref(), Some("rwayve"));
+        assert_eq!(line.pid, Some(52));
+        assert_eq!(line.logged_at.to_rfc3339(), "2026-11-28T07:35:43.262+00:00");
+
+        let line = parse_line(&audit("s1", 3)).unwrap_or_else(|| panic!("audit kept"));
+        assert_eq!(line.kind, "audit");
+        assert!(line.message.contains("CREATE TABLE t"));
+
+        let disconnect = sample(
+            "s1",
+            4,
+            r#""user":"rwayve","error_severity":"LOG","message":"disconnection: session time: 0:00:01.000 user=rwayve database=rwayve_prod host=[local]","application_name":"psql""#,
+        );
+        assert_eq!(parse_line(&disconnect).map(|l| l.kind), Some("disconnect"));
+
+        let failed = sample(
+            "s2",
+            1,
+            r#""user":"probe","remote_host":"172.17.0.2","error_severity":"FATAL","state_code":"28P01","message":"password authentication failed for user \"probe\"","detail":"Connection matched pg_hba.conf line 100""#,
+        );
+        let line = parse_line(&failed).unwrap_or_else(|| panic!("auth failure kept"));
+        assert_eq!(line.kind, "auth_failed");
+        assert_eq!(line.severity.as_deref(), Some("FATAL"));
+    }
+
+    #[test]
+    fn never_copies_detail_or_statement() {
+        let failed = sample(
+            "s3",
+            1,
+            r#""error_severity":"FATAL","state_code":"28P01","message":"password authentication failed for user \"x\"","detail":"Key (email)=(someone@example.com)","statement":"INSERT INTO users VALUES ('secret')""#,
+        );
+        let line = parse_line(&failed).unwrap_or_else(|| panic!("auth failure kept"));
+        let saved = format!("{line:?}");
+        assert!(!saved.contains("someone@example.com"), "{saved}");
+        assert!(!saved.contains("secret"), "{saved}");
+    }
+
+    #[test]
+    fn skips_health_checks_and_everything_else() {
+        assert_eq!(parse_line(&connect("s4", 2, "pg_isready")), None);
+        let health_disconnect = sample(
+            "s4",
+            3,
+            r#""error_severity":"LOG","message":"disconnection: session time: 0:00:00.003","application_name":"pg_isready""#,
+        );
+        assert_eq!(parse_line(&health_disconnect), None);
+        // An ordinary error can carry row values in its detail: not kept.
+        let error = sample(
+            "s5",
+            1,
+            r#""error_severity":"ERROR","state_code":"23505","message":"duplicate key value violates unique constraint \"users_email_key\"","detail":"Key (email)=(a@b.c) already exists.""#,
+        );
+        assert_eq!(parse_line(&error), None);
+        assert_eq!(
+            parse_line(&sample(
+                "s5",
+                2,
+                r#""error_severity":"LOG","message":"checkpoint starting: time""#
+            )),
+            None
+        );
+        assert_eq!(parse_line("not json"), None);
+        assert_eq!(parse_line(""), None);
+        // A timestamp in another zone is refused, not guessed.
+        let other_zone = connect("s6", 1, "psql").replace(" UTC\"", " EST\"");
+        assert_eq!(parse_line(&other_zone), None);
+    }
+
+    async fn saved(pool: &PgPool, session: &str) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM db_server_logs WHERE session_id LIKE $1 || '%'")
+            .bind(session)
+            .fetch_one(pool)
+            .await
+            .unwrap_or_else(|e| panic!("count rows: {e}"))
+    }
+
+    #[actix_web::test]
+    async fn ingest_reads_only_new_whole_lines_and_restarts_an_emptied_file() {
+        let pool = test_pool().await;
+        let run = uuid::Uuid::new_v4().simple().to_string();
+        let dir = std::env::temp_dir().join(format!("db-server-log-{run}"));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let file = dir.join("postgresql-Sat.json");
+        let s = |n: u32| format!("{run}.{n}");
+
+        // Two kept lines, one skipped, and a half-written last line.
+        let first = format!(
+            "{}\n{}\n{}\n{}",
+            connect(&s(1), 1, "psql"),
+            connect(&s(1), 2, "pg_isready"),
+            audit(&s(1), 3),
+            &connect(&s(1), 4, "psql")[..40],
+        );
+        std::fs::write(&file, &first).unwrap_or_else(|e| panic!("write: {e}"));
+        ingest_once(&pool, &dir)
+            .await
+            .unwrap_or_else(|e| panic!("ingest: {e}"));
+        assert_eq!(saved(&pool, &run).await, 2);
+
+        // Nothing new: nothing changes. The rest of the half line arrives.
+        ingest_once(&pool, &dir)
+            .await
+            .unwrap_or_else(|e| panic!("ingest: {e}"));
+        assert_eq!(saved(&pool, &run).await, 2);
+        let complete = format!(
+            "{}\n{}\n{}\n",
+            connect(&s(1), 1, "psql"),
+            connect(&s(1), 2, "pg_isready"),
+            audit(&s(1), 3),
+        ) + &connect(&s(1), 4, "psql")
+            + "\n";
+        std::fs::write(&file, &complete).unwrap_or_else(|e| panic!("write: {e}"));
+        ingest_once(&pool, &dir)
+            .await
+            .unwrap_or_else(|e| panic!("ingest: {e}"));
+        assert_eq!(saved(&pool, &run).await, 3);
+
+        // A new week empties the file: it is read from the start again, and a
+        // line already saved is not duplicated.
+        let new_week = format!("{}\n{}\n", audit(&s(1), 3), audit(&s(2), 1));
+        std::fs::write(&file, &new_week).unwrap_or_else(|e| panic!("write: {e}"));
+        ingest_once(&pool, &dir)
+            .await
+            .unwrap_or_else(|e| panic!("ingest: {e}"));
+        assert_eq!(saved(&pool, &run).await, 4);
+
+        // Other files in the volume are never read.
+        std::fs::write(
+            dir.join("postgresql-Sat.log"),
+            connect(&s(3), 1, "psql") + "\n",
+        )
+        .unwrap_or_else(|e| panic!("write: {e}"));
+        ingest_once(&pool, &dir)
+            .await
+            .unwrap_or_else(|e| panic!("ingest: {e}"));
+        assert_eq!(saved(&pool, &run).await, 4);
+
+        let _ = sqlx::query("DELETE FROM db_server_logs WHERE session_id LIKE $1 || '%'")
+            .bind(&run)
+            .execute(&pool)
+            .await;
+        let _ = sqlx::query("DELETE FROM db_server_log_cursor WHERE file_name = $1")
+            .bind(file.to_string_lossy().as_ref())
+            .execute(&pool)
+            .await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

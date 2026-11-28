@@ -2862,6 +2862,45 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_action
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created
     ON audit_logs(created_at DESC);
 
+-- Postgres server log lines saved in the database: connections,
+-- disconnections, failed logins and pgaudit DDL / role changes, copied from
+-- the server's JSON log files by the email-sync worker
+-- (`observability::db_server_log`). Never row data: a line's detail,
+-- statement and hint are not copied. Empty in dev / CI (no JSON log there).
+-- Same DDL as migrations/2026-11-db-server-logs.sql.
+CREATE TABLE IF NOT EXISTS db_server_logs (
+    id BIGSERIAL PRIMARY KEY,
+    logged_at TIMESTAMPTZ NOT NULL,
+    -- connect | disconnect | auth_failed | audit
+    kind TEXT NOT NULL,
+    severity TEXT,
+    db_user TEXT,
+    db_name TEXT,
+    application TEXT,
+    client TEXT,
+    pid INTEGER,
+    message TEXT NOT NULL,
+    -- Postgres' own line identity, so re-reading a file never duplicates.
+    session_id TEXT NOT NULL,
+    line_num BIGINT NOT NULL,
+    ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT db_server_logs_kind_chk
+        CHECK (kind IN ('connect', 'disconnect', 'auth_failed', 'audit')),
+    CONSTRAINT db_server_logs_line_uniq UNIQUE (session_id, line_num)
+);
+CREATE INDEX IF NOT EXISTS idx_db_server_logs_logged_at
+    ON db_server_logs (logged_at DESC);
+CREATE INDEX IF NOT EXISTS idx_db_server_logs_kind
+    ON db_server_logs (kind, logged_at DESC);
+
+-- How far into each log file the worker has read. Files are reused weekly
+-- (postgresql-Mon.json ...), so a file shorter than its offset starts over.
+CREATE TABLE IF NOT EXISTS db_server_log_cursor (
+    file_name TEXT PRIMARY KEY,
+    byte_offset BIGINT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 
 -- ============================================================================
 -- TENANT TAGGING (RLS phase 1) — tag tenant-owned rows with organization_id.

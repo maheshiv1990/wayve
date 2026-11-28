@@ -9,3 +9,9 @@ FROM postgres:15.20
 RUN apt-get update \
  && apt-get install -y --no-install-recommends postgresql-15-pgaudit \
  && rm -rf /var/lib/apt/lists/*
+
+# Where the server writes its JSON log files (log_directory, see
+# 2026-11-postgres-logging.sql). The stock image has it owned by root, and
+# Postgres refuses to start if it can't open its log file. The `pg_logs_prod`
+# volume mounted here takes this owner and mode on first use.
+RUN install -d -o postgres -g postgres -m 0755 /var/log/postgresql
