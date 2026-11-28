@@ -17,6 +17,8 @@ services:
     image: hadal-postgres:prod
     pull_policy: never
     container_name: hadal_postgres_prod
+    # Come back after a crash or a box reboot, like every other service.
+    restart: always
     # pgaudit is loaded at startup, the only setting that needs a restart. What
     # it and Postgres log (connections, DDL, role changes) is set with ALTER
     # SYSTEM in postgres/migrations/2026-11-postgres-logging.sql and changes
