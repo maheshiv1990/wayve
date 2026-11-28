@@ -80,6 +80,14 @@ compose() {
 echo "    Building the edge proxy (nginx + latest Alpine patches)..."
 compose build --pull --no-cache nginx
 
+# Postgres + pgaudit (infra/postgres/Dockerfile.prod) is built on the box too,
+# but only when missing: a rebuild makes a new image, and `up` would then
+# restart the database on every deploy.
+if ! docker image inspect hadal-postgres:prod >/dev/null 2>&1; then
+  echo "    Building Postgres + pgaudit (first time on this box)..."
+  compose build postgres_db
+fi
+
 if [ "$BUILD_ON_HOST" = "1" ]; then
   echo "    Building images on host..."
   compose up -d --build
