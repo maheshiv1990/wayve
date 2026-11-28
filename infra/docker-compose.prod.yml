@@ -48,6 +48,10 @@ services:
     volumes:
       - postgres_prod_data:/var/lib/postgresql/data
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    # Only on the internal `data` network: no route to the edge, the frontend
+    # or the internet (CASA 4.1.1). See `networks:` at the bottom.
+    networks:
+      - data
 
   redis:
     image: redis:7
@@ -67,6 +71,8 @@ services:
       retries: 5
     volumes:
       - redis_prod_data:/data
+    networks:
+      - data
 
   backend:
     build:
@@ -94,6 +100,11 @@ services:
       - uploads_prod:/app/uploads
       - logs_prod:/app/logs
       - ./geoip:/app/geoip:ro
+    # `data` for Postgres and Redis; `default` for nginx to reach it and for
+    # outbound calls (Gmail, Stripe, AI providers).
+    networks:
+      - default
+      - data
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]
       interval: 10s
@@ -128,6 +139,10 @@ services:
     volumes:
       - ../client_secret.json:/app/client_secret.json:ro
       - logs_prod:/app/logs
+    # `default` only for outbound calls (Gmail, Outlook); nothing connects in.
+    networks:
+      - default
+      - data
 
   email_body_worker:
     # Same image as backend (built once); RWAYVE_ROLE selects worker behaviour.
@@ -153,6 +168,9 @@ services:
       - ../client_secret.json:/app/client_secret.json:ro
       - uploads_prod:/app/uploads
       - logs_prod:/app/logs
+    networks:
+      - default
+      - data
 
   frontend:
     # No VITE_* build args — the bundle is environment-agnostic and reads its
@@ -205,6 +223,18 @@ services:
       - /dev/null:/etc/nginx/conf.d/default.conf
       - letsencrypt_certs:/etc/letsencrypt:ro
       - certbot_webroot:/var/www/certbot:ro
+
+networks:
+  # nginx, frontend, backend and the workers. Has outbound internet access.
+  # Postgres and Redis are not on it, so nginx and the frontend can't reach
+  # 5432 or 6379 at all.
+  default:
+  # Postgres, Redis, and the backend + workers that use them. `internal: true`
+  # gives it no gateway: nothing on it reaches the internet, and nothing
+  # outside it reaches the databases. Postgres's pg_hba `samenet` follows this
+  # network's subnet.
+  data:
+    internal: true
 
 volumes:
   postgres_prod_data:
