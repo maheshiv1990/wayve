@@ -15,6 +15,7 @@
 //! per-platform / channel / version / location counts, and the latest installs.
 
 use crate::prelude::*;
+use crate::text::truncate_utf8;
 use actix_web::{HttpRequest, HttpResponse, get, post, web};
 use chrono::{DateTime, Utc};
 use tracing::{instrument, warn};
@@ -46,12 +47,7 @@ fn clean(value: Option<String>) -> Option<String> {
     if v.is_empty() {
         return None;
     }
-    // Back off to a char boundary so a multi-byte value cannot panic truncate.
-    let mut end = v.len().min(FIELD_MAX);
-    while !v.is_char_boundary(end) {
-        end -= 1;
-    }
-    Some(v[..end].to_string())
+    Some(truncate_utf8(&v, FIELD_MAX))
 }
 
 #[post("/mobile/installs")]

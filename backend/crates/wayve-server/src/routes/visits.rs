@@ -6,6 +6,7 @@
 //! client IP + user-agent **server-side** (never trusted from the body).
 
 use crate::prelude::*;
+use crate::text::truncate_utf8;
 use actix_web::{HttpRequest, HttpResponse, get, post, web};
 use chrono::{DateTime, Utc};
 use tracing::{instrument, warn};
@@ -46,16 +47,6 @@ pub struct VisitQuery {
     pub limit: Option<i64>,
 }
 
-fn truncate(value: &str, max: usize) -> String {
-    if value.len() <= max {
-        value.to_string()
-    } else {
-        let mut s = value.to_string();
-        s.truncate(max);
-        s
-    }
-}
-
 // Anonymous visitors are allowed, and the write is best-effort: a failure never
 // fails the visitor's request.
 #[post("/visits")]
@@ -72,7 +63,7 @@ pub async fn ingest_page_visit(
     // IP and user-agent are read server-side (trusted-proxy aware, see client_ip.rs) and never
     // trusted from the client body.
     let ip = crate::audit::client_ip(&req);
-    let user_agent = crate::audit::user_agent(&req).map(|v| truncate(&v, UA_MAX));
+    let user_agent = crate::audit::user_agent(&req).map(|v| truncate_utf8(&v, UA_MAX));
     // Geolocation is resolved offline, as for audit logs. NULL when there is no
     // IP, no GeoIP reader, or the lookup misses.
     let geo = crate::audit::resolve_geo(&req, ip.as_deref());
@@ -86,8 +77,12 @@ pub async fn ingest_page_visit(
     .bind(user_id)
     .bind(ip)
     .bind(user_agent)
-    .bind(truncate(path, PATH_MAX))
-    .bind(body.referrer.as_deref().map(|v| truncate(v, REFERRER_MAX)))
+    .bind(truncate_utf8(path, PATH_MAX))
+    .bind(
+        body.referrer
+            .as_deref()
+            .map(|v| truncate_utf8(v, REFERRER_MAX)),
+    )
     .bind(geo.country.as_deref())
     .bind(geo.region.as_deref())
     .bind(geo.city.as_deref())

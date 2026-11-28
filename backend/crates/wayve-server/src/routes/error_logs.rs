@@ -6,6 +6,7 @@
 // `GET /api/platform/error-logs`, gated on `logs:read` plus platform scope.
 
 use crate::prelude::*;
+use crate::text::truncate_utf8;
 use chrono::{DateTime, Utc};
 use tracing::{error, instrument, warn};
 use wayve_security::jwt::get_user_id_from_request;
@@ -50,16 +51,6 @@ pub struct ErrorLogRow {
     pub created_at: DateTime<Utc>,
 }
 
-fn truncate(value: &str, max: usize) -> String {
-    if value.len() <= max {
-        value.to_string()
-    } else {
-        let mut s = value.to_string();
-        s.truncate(max);
-        s
-    }
-}
-
 fn normalize_severity(value: Option<&str>) -> &'static str {
     match value.map(str::to_ascii_lowercase).as_deref() {
         Some("warn") | Some("warning") => "warn",
@@ -93,15 +84,15 @@ pub async fn ingest_client_error(
         "#,
     )
     .bind(user_id)
-    .bind(body.session_id.as_deref().map(|v| truncate(v, 200)))
+    .bind(body.session_id.as_deref().map(|v| truncate_utf8(v, 200)))
     .bind(severity)
-    .bind(truncate(message, MESSAGE_MAX))
-    .bind(body.stack.as_deref().map(|v| truncate(v, STACK_MAX)))
-    .bind(body.url.as_deref().map(|v| truncate(v, URL_MAX)))
-    .bind(body.user_agent.as_deref().map(|v| truncate(v, UA_MAX)))
-    .bind(body.request_id.as_deref().map(|v| truncate(v, 128)))
+    .bind(truncate_utf8(message, MESSAGE_MAX))
+    .bind(body.stack.as_deref().map(|v| truncate_utf8(v, STACK_MAX)))
+    .bind(body.url.as_deref().map(|v| truncate_utf8(v, URL_MAX)))
+    .bind(body.user_agent.as_deref().map(|v| truncate_utf8(v, UA_MAX)))
+    .bind(body.request_id.as_deref().map(|v| truncate_utf8(v, 128)))
     .bind(body.status_code)
-    .bind(body.method.as_deref().map(|v| truncate(v, METHOD_MAX)))
+    .bind(body.method.as_deref().map(|v| truncate_utf8(v, METHOD_MAX)))
     .bind(body.extra.clone())
     .execute(pool.get_ref())
     .await
@@ -135,10 +126,10 @@ pub async fn log_server_error(
         "#,
     )
     .bind(user_id)
-    .bind(truncate(message, MESSAGE_MAX))
-    .bind(request_id.map(|v| truncate(v, 128)))
-    .bind(method.map(|v| truncate(v, METHOD_MAX)))
-    .bind(url.map(|v| truncate(v, URL_MAX)))
+    .bind(truncate_utf8(message, MESSAGE_MAX))
+    .bind(request_id.map(|v| truncate_utf8(v, 128)))
+    .bind(method.map(|v| truncate_utf8(v, METHOD_MAX)))
+    .bind(url.map(|v| truncate_utf8(v, URL_MAX)))
     .bind(status_code)
     .execute(pool)
     .await;
