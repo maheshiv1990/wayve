@@ -212,6 +212,19 @@ pub fn audit_retention_days() -> i32 {
     retention_days("AUDIT_RETENTION_DAYS", 7)
 }
 
+/// Directory of the Postgres server's JSON log files, mounted read-only into
+/// the email-sync worker in prod. `None` (unset) turns the `db_server_logs`
+/// ingester off, as in dev and CI.
+pub fn db_server_log_dir() -> Option<std::path::PathBuf> {
+    var_opt("DB_SERVER_LOG_DIR").map(std::path::PathBuf::from)
+}
+
+/// Retention window in days for `db_server_logs` (Postgres connections, failed
+/// logins, DDL and role changes).
+pub fn db_server_log_retention_days() -> i32 {
+    retention_days("DB_SERVER_LOG_RETENTION_DAYS", 90)
+}
+
 pub fn tracing_log_max_bytes() -> u64 {
     var_opt("TRACING_LOG_MAX_BYTES")
         .and_then(|value| value.parse().ok())

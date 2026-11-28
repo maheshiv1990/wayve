@@ -1175,6 +1175,9 @@ pub async fn spawn_role_workers(role: RuntimeRole, pool: &PgPool, cache: &Option
     match role {
         RuntimeRole::EmailSyncWorker => {
             spawn_gmail_watch_renewer(pool.clone());
+            // Postgres server log -> db_server_logs; only this container has
+            // the log volume mounted (no-op without DB_SERVER_LOG_DIR).
+            crate::observability::db_server_log::spawn(pool.clone());
             run_sync_worker(pool.clone()).await
         }
         RuntimeRole::EmailBodyWorker => run_body_worker(pool.clone()).await,
@@ -1184,6 +1187,7 @@ pub async fn spawn_role_workers(role: RuntimeRole, pool: &PgPool, cache: &Option
                 run_sync_worker(sync_pool).await;
             });
             spawn_gmail_watch_renewer(pool.clone());
+            crate::observability::db_server_log::spawn(pool.clone());
             let body_pool = pool.clone();
             tokio::spawn(async move {
                 run_body_worker(body_pool).await;
