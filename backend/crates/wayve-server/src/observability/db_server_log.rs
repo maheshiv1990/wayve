@@ -11,8 +11,13 @@
 //! - `auth_failed`: a FATAL login failure (SQLSTATE 28P01 / 28000);
 //! - `audit`: pgaudit's `AUDIT:` lines (DDL and role changes).
 //!
-//! Everything else is skipped, and the health check's own connections
-//! (`pg_isready`, every 5 s) too. Only the `message` is copied: a line's
+//! Everything else is skipped, and so are two kinds of routine noise: the
+//! health check's own connections (`pg_isready`, every 5 s), and the
+//! `IF NOT EXISTS` schema checks the app's own login runs on every boot
+//! (`CREATE TABLE / CREATE INDEX / ALTER TABLE ... IF NOT EXISTS`, ~600 per
+//! restart, no-ops). The app login is whatever `current_user` the worker's pool
+//! connects as, so the same statement from any other login (a person in psql)
+//! is still kept, and so is every other DDL from the app. Only the `message` is copied: a line's
 //! `detail`, `statement` and `hint` can carry row values, so they never reach
 //! the table (CASA 6.5.1), and pgaudit logs no bind parameters.
 //!
@@ -69,10 +74,16 @@ pub fn spawn(pool: PgPool) {
     };
     let retention_days = crate::config::db_server_log_retention_days();
     tokio::spawn(async move {
-        info!(target: "worker", dir = %dir.display(), retention_days, "db server log ingester started");
+        // The app's own login, whose boot-time IF NOT EXISTS checks are skipped.
+        // Unknown (query failed) = nothing is skipped.
+        let app_user: Option<String> = sqlx::query_scalar("SELECT current_user::text")
+            .fetch_one(&pool)
+            .await
+            .ok();
+        info!(target: "worker", dir = %dir.display(), retention_days, app_user = ?app_user, "db server log ingester started");
         let mut last_prune: Option<Instant> = None;
         loop {
-            if let Err(error) = ingest_once(&pool, &dir).await {
+            if let Err(error) = ingest_once(&pool, &dir, app_user.as_deref()).await {
                 warn!(target: "worker", %error, "db server log ingest failed");
             }
             if last_prune.is_none_or(|at| at.elapsed() >= PRUNE_INTERVAL) {
@@ -87,8 +98,9 @@ pub fn spawn(pool: PgPool) {
 }
 
 /// Classify one JSON log line. `None` for a line that isn't kept, or that isn't
-/// valid JSON with the fields every server line has.
-pub(crate) fn parse_line(line: &str) -> Option<ServerLogLine> {
+/// valid JSON with the fields every server line has. `app_user` is the app's
+/// own login, whose boot-time `IF NOT EXISTS` checks are skipped.
+pub(crate) fn parse_line(line: &str, app_user: Option<&str>) -> Option<ServerLogLine> {
     let value: Value = serde_json::from_str(line).ok()?;
     let text = |key: &str| value.get(key).and_then(Value::as_str);
     let message = text("message")?;
@@ -114,12 +126,16 @@ pub(crate) fn parse_line(line: &str) -> Option<ServerLogLine> {
     if matches!(kind, "connect" | "disconnect") && application.as_deref() == Some("pg_isready") {
         return None;
     }
+    let db_user = text("user");
+    if kind == "audit" && app_user.is_some() && db_user == app_user && is_if_not_exists(message) {
+        return None;
+    }
 
     Some(ServerLogLine {
         logged_at: parse_timestamp(text("timestamp")?)?,
         kind,
         severity: severity.map(str::to_owned),
-        db_user: text("user").map(str::to_owned),
+        db_user: db_user.map(str::to_owned),
         db_name: text("dbname").map(str::to_owned),
         application,
         client: text("remote_host").map(str::to_owned),
@@ -131,6 +147,17 @@ pub(crate) fn parse_line(line: &str) -> Option<ServerLogLine> {
         session_id: text("session_id")?.to_owned(),
         line_num: value.get("line_num").and_then(Value::as_i64)?,
     })
+}
+
+/// A pgaudit line whose statement only creates what is missing
+/// (`... IF NOT EXISTS ...`). `IF EXISTS` drops are not this: they change things.
+fn is_if_not_exists(message: &str) -> bool {
+    // Whole words, any whitespace between them (statements span lines).
+    let words: Vec<String> = message
+        .split_whitespace()
+        .map(str::to_ascii_uppercase)
+        .collect();
+    words.windows(3).any(|w| w == ["IF", "NOT", "EXISTS"])
 }
 
 /// `application_name=psql` at the end of a "connection authorized" message.
@@ -151,10 +178,14 @@ fn parse_timestamp(raw: &str) -> Option<DateTime<Utc>> {
 
 /// Read what is new in every log file in `dir` and save the kept lines.
 /// Returns how many lines were kept.
-pub(crate) async fn ingest_once(pool: &PgPool, dir: &Path) -> IngestResult<usize> {
+pub(crate) async fn ingest_once(
+    pool: &PgPool,
+    dir: &Path,
+    app_user: Option<&str>,
+) -> IngestResult<usize> {
     let mut kept = 0;
     for path in log_files(dir).await? {
-        kept += ingest_file(pool, &path).await?;
+        kept += ingest_file(pool, &path, app_user).await?;
     }
     Ok(kept)
 }
@@ -179,7 +210,7 @@ async fn log_files(dir: &Path) -> IngestResult<Vec<PathBuf>> {
     Ok(files)
 }
 
-async fn ingest_file(pool: &PgPool, path: &Path) -> IngestResult<usize> {
+async fn ingest_file(pool: &PgPool, path: &Path, app_user: Option<&str>) -> IngestResult<usize> {
     let key = path.to_string_lossy().into_owned();
     let stored: Option<i64> =
         sqlx::query_scalar("SELECT byte_offset FROM db_server_log_cursor WHERE file_name = $1")
@@ -213,7 +244,7 @@ async fn ingest_file(pool: &PgPool, path: &Path) -> IngestResult<usize> {
     };
     let rows: Vec<ServerLogLine> = String::from_utf8_lossy(&buf[..consumed])
         .lines()
-        .filter_map(parse_line)
+        .filter_map(|line| parse_line(line, app_user))
         .collect();
 
     let new_offset = i64::try_from(offset + consumed as u64)?;
@@ -282,6 +313,11 @@ mod tests {
     use super::*;
     use crate::test_support::test_pool;
 
+    /// Parse with no known app login (nothing app-specific skipped).
+    fn parse(line: &str) -> Option<ServerLogLine> {
+        parse_line(line, None)
+    }
+
     /// Real `jsonlog` lines from postgres 15.20 + pgaudit 1.7.2, with the
     /// session id replaced so each test run is isolated.
     fn sample(session: &str, line_num: i64, body: &str) -> String {
@@ -310,7 +346,7 @@ mod tests {
 
     #[test]
     fn keeps_connections_audit_lines_and_failed_logins() {
-        let line = parse_line(&connect("s1", 2, "psql")).unwrap_or_else(|| panic!("connect kept"));
+        let line = parse(&connect("s1", 2, "psql")).unwrap_or_else(|| panic!("connect kept"));
         assert_eq!(line.kind, "connect");
         assert_eq!(line.application.as_deref(), Some("psql"));
         assert_eq!(line.client.as_deref(), Some("172.18.0.5"));
@@ -318,7 +354,7 @@ mod tests {
         assert_eq!(line.pid, Some(52));
         assert_eq!(line.logged_at.to_rfc3339(), "2026-11-28T07:35:43.262+00:00");
 
-        let line = parse_line(&audit("s1", 3)).unwrap_or_else(|| panic!("audit kept"));
+        let line = parse(&audit("s1", 3)).unwrap_or_else(|| panic!("audit kept"));
         assert_eq!(line.kind, "audit");
         assert!(line.message.contains("CREATE TABLE t"));
 
@@ -327,14 +363,14 @@ mod tests {
             4,
             r#""user":"rwayve","error_severity":"LOG","message":"disconnection: session time: 0:00:01.000 user=rwayve database=rwayve_prod host=[local]","application_name":"psql""#,
         );
-        assert_eq!(parse_line(&disconnect).map(|l| l.kind), Some("disconnect"));
+        assert_eq!(parse(&disconnect).map(|l| l.kind), Some("disconnect"));
 
         let failed = sample(
             "s2",
             1,
             r#""user":"probe","remote_host":"172.17.0.2","error_severity":"FATAL","state_code":"28P01","message":"password authentication failed for user \"probe\"","detail":"Connection matched pg_hba.conf line 100""#,
         );
-        let line = parse_line(&failed).unwrap_or_else(|| panic!("auth failure kept"));
+        let line = parse(&failed).unwrap_or_else(|| panic!("auth failure kept"));
         assert_eq!(line.kind, "auth_failed");
         assert_eq!(line.severity.as_deref(), Some("FATAL"));
     }
@@ -346,7 +382,7 @@ mod tests {
             1,
             r#""error_severity":"FATAL","state_code":"28P01","message":"password authentication failed for user \"x\"","detail":"Key (email)=(someone@example.com)","statement":"INSERT INTO users VALUES ('secret')""#,
         );
-        let line = parse_line(&failed).unwrap_or_else(|| panic!("auth failure kept"));
+        let line = parse(&failed).unwrap_or_else(|| panic!("auth failure kept"));
         let saved = format!("{line:?}");
         assert!(!saved.contains("someone@example.com"), "{saved}");
         assert!(!saved.contains("secret"), "{saved}");
@@ -354,33 +390,91 @@ mod tests {
 
     #[test]
     fn skips_health_checks_and_everything_else() {
-        assert_eq!(parse_line(&connect("s4", 2, "pg_isready")), None);
+        assert_eq!(parse(&connect("s4", 2, "pg_isready")), None);
         let health_disconnect = sample(
             "s4",
             3,
             r#""error_severity":"LOG","message":"disconnection: session time: 0:00:00.003","application_name":"pg_isready""#,
         );
-        assert_eq!(parse_line(&health_disconnect), None);
+        assert_eq!(parse(&health_disconnect), None);
         // An ordinary error can carry row values in its detail: not kept.
         let error = sample(
             "s5",
             1,
             r#""error_severity":"ERROR","state_code":"23505","message":"duplicate key value violates unique constraint \"users_email_key\"","detail":"Key (email)=(a@b.c) already exists.""#,
         );
-        assert_eq!(parse_line(&error), None);
+        assert_eq!(parse(&error), None);
         assert_eq!(
-            parse_line(&sample(
+            parse(&sample(
                 "s5",
                 2,
                 r#""error_severity":"LOG","message":"checkpoint starting: time""#
             )),
             None
         );
-        assert_eq!(parse_line("not json"), None);
-        assert_eq!(parse_line(""), None);
+        assert_eq!(parse("not json"), None);
+        assert_eq!(parse(""), None);
         // A timestamp in another zone is refused, not guessed.
         let other_zone = connect("s6", 1, "psql").replace(" UTC\"", " EST\"");
-        assert_eq!(parse_line(&other_zone), None);
+        assert_eq!(parse(&other_zone), None);
+    }
+
+    fn ddl_by(session: &str, line: i64, user: &str, statement: &str) -> String {
+        sample(
+            session,
+            line,
+            &format!(
+                r#""user":"{user}","dbname":"rwayve_prod","remote_host":"172.19.0.6","error_severity":"LOG","message":"AUDIT: SESSION,1,1,DDL,CREATE INDEX,,,{statement},<not logged>""#
+            ),
+        )
+    }
+
+    #[test]
+    fn skips_only_the_app_logins_if_not_exists_checks() {
+        let app = Some("wayve_backend");
+        let boot = "CREATE INDEX IF NOT EXISTS idx_x ON emails (id)";
+        // The app's own boot-time check: skipped.
+        assert_eq!(
+            parse_line(&ddl_by("s7", 1, "wayve_backend", boot), app),
+            None
+        );
+        let lower = "alter table notes add column if not exists body text";
+        assert_eq!(
+            parse_line(&ddl_by("s7", 2, "wayve_backend", lower), app),
+            None
+        );
+        // The same statement from anyone else: kept.
+        let by_person = parse_line(&ddl_by("s7", 3, "rwayve", boot), app);
+        assert_eq!(by_person.map(|l| l.kind), Some("audit"));
+        // Any other DDL from the app, including IF EXISTS drops: kept.
+        for (n, statement) in [
+            "DROP INDEX IF EXISTS idx_emails_pending_body",
+            "ALTER TABLE notes DROP COLUMN IF EXISTS title_iv",
+            "GRANT SELECT ON email_snoozes TO wayve_app",
+            "DROP TABLE emails",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let kept = parse_line(
+                &ddl_by("s7", 10 + n as i64, "wayve_backend", statement),
+                app,
+            );
+            assert_eq!(kept.map(|l| l.kind), Some("audit"), "{statement}");
+        }
+        // App login unknown: nothing is skipped.
+        let unknown = parse_line(&ddl_by("s7", 20, "wayve_backend", boot), None);
+        assert_eq!(unknown.map(|l| l.kind), Some("audit"));
+        // A statement split across lines is still recognised.
+        let multiline = "ALTER TABLE notes ADD COLUMN IF NOT EXISTS\\n    body text";
+        assert_eq!(
+            parse_line(&ddl_by("s7", 22, "wayve_backend", multiline), app),
+            None
+        );
+        // A name that merely contains the phrase is not a skip.
+        let name = "CREATE TABLE if_not_exists_log (id int)";
+        let kept = parse_line(&ddl_by("s7", 21, "wayve_backend", name), app);
+        assert_eq!(kept.map(|l| l.kind), Some("audit"));
     }
 
     async fn saved(pool: &PgPool, session: &str) -> i64 {
@@ -409,13 +503,13 @@ mod tests {
             &connect(&s(1), 4, "psql")[..40],
         );
         std::fs::write(&file, &first).unwrap_or_else(|e| panic!("write: {e}"));
-        ingest_once(&pool, &dir)
+        ingest_once(&pool, &dir, None)
             .await
             .unwrap_or_else(|e| panic!("ingest: {e}"));
         assert_eq!(saved(&pool, &run).await, 2);
 
         // Nothing new: nothing changes. The rest of the half line arrives.
-        ingest_once(&pool, &dir)
+        ingest_once(&pool, &dir, None)
             .await
             .unwrap_or_else(|e| panic!("ingest: {e}"));
         assert_eq!(saved(&pool, &run).await, 2);
@@ -427,7 +521,7 @@ mod tests {
         ) + &connect(&s(1), 4, "psql")
             + "\n";
         std::fs::write(&file, &complete).unwrap_or_else(|e| panic!("write: {e}"));
-        ingest_once(&pool, &dir)
+        ingest_once(&pool, &dir, None)
             .await
             .unwrap_or_else(|e| panic!("ingest: {e}"));
         assert_eq!(saved(&pool, &run).await, 3);
@@ -436,7 +530,7 @@ mod tests {
         // line already saved is not duplicated.
         let new_week = format!("{}\n{}\n", audit(&s(1), 3), audit(&s(2), 1));
         std::fs::write(&file, &new_week).unwrap_or_else(|e| panic!("write: {e}"));
-        ingest_once(&pool, &dir)
+        ingest_once(&pool, &dir, None)
             .await
             .unwrap_or_else(|e| panic!("ingest: {e}"));
         assert_eq!(saved(&pool, &run).await, 4);
@@ -447,7 +541,7 @@ mod tests {
             connect(&s(3), 1, "psql") + "\n",
         )
         .unwrap_or_else(|e| panic!("write: {e}"));
-        ingest_once(&pool, &dir)
+        ingest_once(&pool, &dir, None)
             .await
             .unwrap_or_else(|e| panic!("ingest: {e}"));
         assert_eq!(saved(&pool, &run).await, 4);
