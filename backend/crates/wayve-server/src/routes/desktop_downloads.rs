@@ -13,6 +13,7 @@
 //! per-build and per-location counts, and the most recent downloads.
 
 use crate::prelude::*;
+use crate::text::truncate_utf8;
 use actix_web::{HttpRequest, HttpResponse, get, web};
 use chrono::{DateTime, Utc};
 use tracing::{instrument, warn};
@@ -53,19 +54,6 @@ fn installer_url(build: &str) -> Option<String> {
         .map(|(_, file)| format!("{DOWNLOADS_BASE}/{file}"))
 }
 
-fn truncate(value: &str, max: usize) -> String {
-    let mut s = value.to_string();
-    if s.len() > max {
-        // Back off to a char boundary so a multi-byte UA cannot panic truncate.
-        let mut end = max;
-        while !s.is_char_boundary(end) {
-            end -= 1;
-        }
-        s.truncate(end);
-    }
-    s
-}
-
 #[get("/desktop/download/{build}")]
 #[instrument(target = "http", skip(req, pool))]
 pub async fn download_desktop_app(
@@ -85,7 +73,7 @@ pub async fn download_desktop_app(
     // IP and user-agent come from the connection (trusted-proxy aware, see
     // client_ip.rs), never from the client.
     let ip = crate::audit::client_ip(&req);
-    let user_agent = crate::audit::user_agent(&req).map(|v| truncate(&v, UA_MAX));
+    let user_agent = crate::audit::user_agent(&req).map(|v| truncate_utf8(&v, UA_MAX));
     let geo = crate::audit::resolve_geo(&req, ip.as_deref());
 
     // The endpoint is public, so one IP repeating the same build inside the
