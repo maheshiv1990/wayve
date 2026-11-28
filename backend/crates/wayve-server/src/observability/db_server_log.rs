@@ -12,12 +12,15 @@
 //! - `audit`: pgaudit's `AUDIT:` lines (DDL and role changes).
 //!
 //! Everything else is skipped, and so are two kinds of routine noise: the
-//! health check's own connections (`pg_isready`, every 5 s), and the
-//! `IF NOT EXISTS` schema checks the app's own login runs on every boot
-//! (`CREATE TABLE / CREATE INDEX / ALTER TABLE ... IF NOT EXISTS`, ~600 per
-//! restart, no-ops). The app login is whatever `current_user` the worker's pool
-//! connects as, so the same statement from any other login (a person in psql)
-//! is still kept, and so is every other DDL from the app. Only the `message` is copied: a line's
+//! health check's own connections (`pg_isready`, every 5 s), and the schema
+//! checks the app's own login runs on every boot (~600 per restart, no-ops).
+//! Only those exact shapes are skipped (see [`is_boot_schema_check`]):
+//! `CREATE TABLE IF NOT EXISTS`, `CREATE [UNIQUE] INDEX IF NOT EXISTS`, and a
+//! single-column `ALTER TABLE <t> ADD COLUMN IF NOT EXISTS`, with no comment,
+//! semicolon or second clause. The app login is whatever `current_user` the
+//! worker's pool connects as, so the same statement from any other login (a
+//! person in psql) is kept, and so is every other DDL from the app (extensions,
+//! schemas, drops, constraint changes, GRANTs). Only the `message` is copied: a line's
 //! `detail`, `statement` and `hint` can carry row values, so they never reach
 //! the table (CASA 6.5.1), and pgaudit logs no bind parameters.
 //!
@@ -127,7 +130,8 @@ pub(crate) fn parse_line(line: &str, app_user: Option<&str>) -> Option<ServerLog
         return None;
     }
     let db_user = text("user");
-    if kind == "audit" && app_user.is_some() && db_user == app_user && is_if_not_exists(message) {
+    if kind == "audit" && app_user.is_some() && db_user == app_user && is_boot_schema_check(message)
+    {
         return None;
     }
 
@@ -149,15 +153,64 @@ pub(crate) fn parse_line(line: &str, app_user: Option<&str>) -> Option<ServerLog
     })
 }
 
-/// A pgaudit line whose statement only creates what is missing
-/// (`... IF NOT EXISTS ...`). `IF EXISTS` drops are not this: they change things.
-fn is_if_not_exists(message: &str) -> bool {
-    // Whole words, any whitespace between them (statements span lines).
-    let words: Vec<String> = message
+/// A pgaudit line for one of the app's boot-time schema checks, in exactly the
+/// shapes `startup.rs` and init.sql use, so nothing else can hide behind it:
+///
+/// - `CREATE TABLE IF NOT EXISTS ...` (not `... AS SELECT`);
+/// - `CREATE [UNIQUE] INDEX IF NOT EXISTS ...`;
+/// - `ALTER TABLE <t> ADD COLUMN IF NOT EXISTS ...` with no comma (one clause).
+///
+/// pgaudit's command tag must agree, and a statement with a comment (`/*`,
+/// `--`) or a `;` (more than one statement) is never a match. Anything that
+/// doesn't parse as `AUDIT: SESSION,<id>,<sub>,DDL,<command>,<type>,<name>,
+/// <statement>,<not logged>` is kept.
+fn is_boot_schema_check(message: &str) -> bool {
+    let Some(rest) = message.strip_prefix("AUDIT: SESSION,") else {
+        return false;
+    };
+    let fields: Vec<&str> = rest.splitn(7, ',').collect();
+    let [_, _, class, command, _, _, tail] = fields.as_slice() else {
+        return false;
+    };
+    if *class != "DDL" {
+        return false;
+    }
+    let Some(raw) = tail.strip_suffix(",<not logged>") else {
+        return false;
+    };
+    // pgaudit quotes a statement that holds a comma, quote or newline.
+    let statement = match raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        Some(inner) => inner.replace("\"\"", "\""),
+        None => raw.to_owned(),
+    };
+    if statement.contains("/*") || statement.contains("--") || statement.contains(';') {
+        return false;
+    }
+    let words: Vec<String> = statement
         .split_whitespace()
         .map(str::to_ascii_uppercase)
         .collect();
-    words.windows(3).any(|w| w == ["IF", "NOT", "EXISTS"])
+    let starts_with = |prefix: &[&str]| {
+        words.len() > prefix.len() && words.iter().zip(prefix).all(|(w, p)| w == p)
+    };
+    match *command {
+        "CREATE TABLE" => {
+            starts_with(&["CREATE", "TABLE", "IF", "NOT", "EXISTS"])
+                && !words.iter().any(|w| w == "SELECT")
+        }
+        "CREATE INDEX" => {
+            starts_with(&["CREATE", "INDEX", "IF", "NOT", "EXISTS"])
+                || starts_with(&["CREATE", "UNIQUE", "INDEX", "IF", "NOT", "EXISTS"])
+        }
+        "ALTER TABLE" => {
+            !statement.contains(',')
+                && words.len() > 8
+                && words[0] == "ALTER"
+                && words[1] == "TABLE"
+                && words[3..8] == ["ADD", "COLUMN", "IF", "NOT", "EXISTS"]
+        }
+        _ => false,
+    }
 }
 
 /// `application_name=psql` at the end of a "connection authorized" message.
@@ -419,14 +472,36 @@ mod tests {
         assert_eq!(parse(&other_zone), None);
     }
 
+    /// A pgaudit DDL line as Postgres writes it: command tag from the
+    /// statement, statement CSV-quoted when it holds a comma, quote or newline.
     fn ddl_by(session: &str, line: i64, user: &str, statement: &str) -> String {
-        sample(
-            session,
-            line,
-            &format!(
-                r#""user":"{user}","dbname":"rwayve_prod","remote_host":"172.19.0.6","error_severity":"LOG","message":"AUDIT: SESSION,1,1,DDL,CREATE INDEX,,,{statement},<not logged>""#
-            ),
-        )
+        let words: Vec<String> = statement
+            .split_whitespace()
+            .take(2)
+            .map(str::to_ascii_uppercase)
+            .collect();
+        let command = match words.as_slice() {
+            [create, unique] if create == "CREATE" && unique == "UNIQUE" => "CREATE INDEX".into(),
+            [a, b] => format!("{a} {b}"),
+            _ => String::new(),
+        };
+        let field = if statement.contains([',', '"', '\n']) {
+            format!("\"{}\"", statement.replace('"', "\"\""))
+        } else {
+            statement.to_owned()
+        };
+        serde_json::json!({
+            "timestamp": "2026-11-28 07:35:43.262 UTC",
+            "pid": 52,
+            "session_id": session,
+            "line_num": line,
+            "user": user,
+            "dbname": "rwayve_prod",
+            "remote_host": "172.19.0.6",
+            "error_severity": "LOG",
+            "message": format!("AUDIT: SESSION,1,1,DDL,{command},,,{field},<not logged>"),
+        })
+        .to_string()
     }
 
     #[test]
@@ -466,11 +541,42 @@ mod tests {
         let unknown = parse_line(&ddl_by("s7", 20, "wayve_backend", boot), None);
         assert_eq!(unknown.map(|l| l.kind), Some("audit"));
         // A statement split across lines is still recognised.
-        let multiline = "ALTER TABLE notes ADD COLUMN IF NOT EXISTS\\n    body text";
+        let multiline = "ALTER TABLE notes ADD COLUMN IF NOT EXISTS\n    body text";
         assert_eq!(
             parse_line(&ddl_by("s7", 22, "wayve_backend", multiline), app),
             None
         );
+        // The real boot shapes, as pgaudit logs them (quoted when they hold
+        // commas or newlines): skipped.
+        for (n, boot) in [
+            "CREATE TABLE IF NOT EXISTS email_snoozes (id SERIAL PRIMARY KEY, email_id INT)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_x ON emails (account_id, gmail_id)",
+            "CREATE INDEX IF NOT EXISTS idx_y\n    ON emails (id)",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let line = ddl_by("s8", 1 + n as i64, "wayve_backend", boot);
+            assert_eq!(parse_line(&line, app), None, "{boot}");
+        }
+        // Real changes from the app login that merely contain IF NOT EXISTS: kept.
+        for (n, statement) in [
+            "CREATE EXTENSION IF NOT EXISTS dblink",
+            "CREATE SCHEMA IF NOT EXISTS stash",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS a int, DROP COLUMN password",
+            "CREATE TABLE IF NOT EXISTS copy AS SELECT * FROM users",
+            "CREATE INDEX IF NOT EXISTS i ON t (id); DROP TABLE users",
+            "DROP TABLE users /* CREATE TABLE IF NOT EXISTS x (id int) */",
+            "CREATE TABLE IF NOT EXISTS x (id int) -- note",
+            "ALTER TABLE users DROP COLUMN password",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let line = ddl_by("s9", 1 + n as i64, "wayve_backend", statement);
+            let kept = parse_line(&line, app);
+            assert_eq!(kept.map(|l| l.kind), Some("audit"), "{statement}");
+        }
         // A name that merely contains the phrase is not a skip.
         let name = "CREATE TABLE if_not_exists_log (id int)";
         let kept = parse_line(&ddl_by("s7", 21, "wayve_backend", name), app);
