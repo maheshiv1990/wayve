@@ -1,0 +1,11 @@
+# Production Postgres: the stock image plus the pgaudit extension, so the
+# server log records who connected and who ran which schema or role change.
+# Same major version and data layout as postgres:15, so it runs on the
+# existing data volume. The settings that turn it on are in
+# infra/docker-compose.prod.yml (`command:`); the extension itself is created
+# once by infra/postgres/migrations/2026-11-pgaudit.sql.
+FROM postgres:15.20
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-15-pgaudit \
+ && rm -rf /var/lib/apt/lists/*
