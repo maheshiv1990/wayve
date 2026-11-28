@@ -31,7 +31,18 @@
 #   ./scripts/apply-schema-prod.sh --apply    # apply the additive DDL
 #
 # Overridable via env: PROD_CONTAINER, PROD_USER, PROD_DB, PG_IMAGE, INIT_SQL.
+#
+# Since `scripts/secure-db.sh apply`, prod logins need a password: it is read
+# from the root-only /etc/hadal/db/superuser.pw (with sudo) unless PGPASSWORD is
+# already set, and handed to `docker exec` through the environment. Applied DDL
+# runs as `wayve_backend`, so new tables belong to the app login.
 set -euo pipefail
+
+SU_PW_FILE="${SU_PW_FILE:-/etc/hadal/db/superuser.pw}"
+if [ -z "${PGPASSWORD:-}" ] && sudo -n test -s "$SU_PW_FILE" 2>/dev/null; then
+  PGPASSWORD="$(sudo -n cat "$SU_PW_FILE")"
+fi
+export PGPASSWORD="${PGPASSWORD:-}"
 
 PROD_CONTAINER="${PROD_CONTAINER:-hadal_postgres_prod}"
 PROD_USER="${PROD_USER:-rwayve}"
@@ -60,7 +71,7 @@ trap cleanup EXIT
 # run a -c query and need no stdin (and -i would steal stdin when the script
 # itself is fed over a pipe).
 sps() { docker exec "$SHADOW" psql -tAqX -U postgres -d "$PROD_DB" -c "$1"; }
-spd() { docker exec "$PROD_CONTAINER" psql -tAqX -U "$PROD_USER" -d "$PROD_DB" -c "$1"; }
+spd() { docker exec -e PGPASSWORD "$PROD_CONTAINER" psql -tAqX -U "$PROD_USER" -d "$PROD_DB" -c "$1"; }
 
 echo "==> Starting shadow Postgres ($PG_IMAGE)…"
 docker run -d --name "$SHADOW" -e POSTGRES_PASSWORD=shadow -e POSTGRES_DB="$PROD_DB" "$PG_IMAGE" >/dev/null
@@ -211,11 +222,14 @@ fi
 
 echo
 echo "==> Applying to prod ($PROD_CONTAINER:$PROD_DB) in a single transaction…"
+# New objects belong to the app login when it exists (secure-db.sh).
+APP_OWNER="$(spd "SELECT 1 FROM pg_roles WHERE rolname = 'wayve_backend'")"
 {
   echo "BEGIN;"
+  [ "$APP_OWNER" = 1 ] && echo "SET LOCAL ROLE wayve_backend;"
   cat "$WORK/changes.sql"
   echo "COMMIT;"
-} | docker exec -i "$PROD_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$PROD_USER" -d "$PROD_DB"
+} | docker exec -i -e PGPASSWORD "$PROD_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$PROD_USER" -d "$PROD_DB"
 
 echo
 echo "✓ Applied. Prod schema reconciled with init.sql (additive changes only)."

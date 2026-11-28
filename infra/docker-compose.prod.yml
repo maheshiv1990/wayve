@@ -24,6 +24,12 @@ services:
     # SYSTEM in postgres/migrations/2026-11-postgres-logging.sql and changes
     # with a reload. Don't add those settings here as `-c` flags: a
     # command-line flag overrides ALTER SYSTEM.
+    # Logins: `scripts/secure-db.sh apply` installs postgres/pg_hba.prod.conf
+    # into the data volume (passwords everywhere, only `wayve_backend` over the
+    # network) and moves the backend off the superuser; it survives recreating
+    # this container. Admin psql / pg_dump: `sudo scripts/secure-db.sh psql`.
+    # Set passwords with psql's \password, never ALTER ROLE ... PASSWORD
+    # 'plain': pgaudit logs the statement text.
     command: ["postgres", "-c", "shared_preload_libraries=pgaudit"]
     # Docker keeps container logs forever by default; cap them at 500 MB.
     logging:
