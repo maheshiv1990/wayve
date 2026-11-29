@@ -100,6 +100,43 @@ pub async fn list_tasks(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult 
     Ok(HttpResponse::Ok().json(rows.into_iter().map(task_from_row).collect::<Vec<_>>()))
 }
 
+/// One of the caller's tasks by its `#<n>` (`task_number`, unique per owner),
+/// the number the board and `/tasks/<n>` show. PUT/DELETE `/tasks/{id}` still
+/// take the database id. Another user's number, or one that doesn't exist,
+/// is the same 404, so the endpoint never reveals whether a task exists.
+#[get("/tasks/{task_number}")]
+#[instrument(target = "http", skip(req, pool, path))]
+pub async fn get_task(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    path: web::Path<i32>,
+) -> AppResult {
+    let user_id = get_user_id_from_request(&req).ok_or(AppError::Unauthorized)?;
+    let task_number = path.into_inner();
+    if task_number < 1 {
+        return Err(AppError::NotFound("task"));
+    }
+
+    let row = crate::db::with_rls_user_tx(pool.get_ref(), user_id, |mut tx| async move {
+        let row = sqlx::query(
+            "SELECT id, task_number, name, description, priority, status, assigned_by, assignee,
+                    assignee_id, project_id,
+                    created_at, updated_at, jira_issue_key, jira_base, gitlab_issue_iid, gitlab_web_url
+             FROM tasks
+             WHERE user_id = $1 AND task_number = $2",
+        )
+        .bind(user_id)
+        .bind(task_number)
+        .fetch_optional(&mut *tx)
+        .await?;
+        Ok((tx, row))
+    })
+    .await?;
+
+    let task = row.map(task_from_row).ok_or(AppError::NotFound("task"))?;
+    Ok(HttpResponse::Ok().json(task))
+}
+
 /// Users the caller can assign tasks to: their whole organization, or every
 /// platform staff member. Unlike the RBAC `/members` endpoints this is open to
 /// any member of the scope, because assigning a task is a baseline capability

@@ -243,7 +243,12 @@ fn paths() -> serde_json::Value {
                 json!({ "$ref": "#/components/schemas/Task" })),
         },
         "/api/tasks/{id}": {
-            "parameters": [path_param("id", "integer", "Task id")],
+            "parameters": [path_param("id", "integer",
+                "GET: the task's # number (task_number). PUT/DELETE: the task id.")],
+            "get": op("Tasks", "getTaskByNumber",
+                "Get one of the principal's tasks by its # number (task_number), not its id",
+                "tasks:read",
+                json!({ "$ref": "#/components/schemas/Task" })),
             "put": op_with_body("Tasks", "updateTask",
                 "Update a task",
                 "tasks:write",

@@ -15,6 +15,9 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
         .service(statuses::delete_status)
         .service(handler::assignable_users)
         .service(handler::list_tasks)
+        // After `assignable_users`, so `/tasks/assignable-users` isn't taken
+        // for a task number.
+        .service(handler::get_task)
         .service(handler::create_task)
         .service(handler::update_task)
         .service(handler::delete_task)
