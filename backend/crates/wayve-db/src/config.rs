@@ -32,6 +32,17 @@ pub fn database_url() -> String {
     format!("postgres://{user}:{password}@{host}:{port}/{db}")
 }
 
+/// The connection string for the boot-time schema checks, when they run on
+/// their own login (`DATABASE_MIGRATE_URL`; prod: `wayve_migrator`, whose
+/// sessions act as the schema owner). `None` when unset or blank: the checks
+/// then run on the main pool, as in dev and CI.
+pub fn database_migrate_url() -> Option<String> {
+    env::var("DATABASE_MIGRATE_URL")
+        .ok()
+        .map(|url| url.trim().to_string())
+        .filter(|url| !url.is_empty())
+}
+
 /// Resolve the max-connections pool size. The caller supplies `default` so the
 /// per-role policy stays in wayve-server, where `RuntimeRole` lives.
 /// `DATABASE_MAX_CONNECTIONS` wins whenever it parses.

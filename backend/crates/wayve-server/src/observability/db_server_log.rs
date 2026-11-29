@@ -17,12 +17,14 @@
 //! Only those exact shapes are skipped (see [`is_boot_schema_check`]):
 //! `CREATE TABLE IF NOT EXISTS`, `CREATE [UNIQUE] INDEX IF NOT EXISTS`, and a
 //! single-column `ALTER TABLE <t> ADD COLUMN IF NOT EXISTS`, with no comment,
-//! semicolon or second clause. The app login is whatever `current_user` the
-//! worker's pool connects as, so the same statement from any other login (a
-//! person in psql) is kept, and so is every other DDL from the app (extensions,
-//! schemas, drops, constraint changes, GRANTs). Only the `message` is copied: a line's
+//! semicolon or second clause. The login whose checks are skipped is
+//! `DB_SERVER_LOG_SCHEMA_USER` (prod: `wayve_migrator`), else the worker's own
+//! login, so the same statement from any other login (a person in psql) is
+//! kept, and so is every other DDL from the app (extensions, schemas, drops,
+//! constraint changes, GRANTs). Only the `message` is copied: a line's
 //! `detail`, `statement` and `hint` can carry row values, so they never reach
-//! the table (CASA 6.5.1), and pgaudit logs no bind parameters.
+//! the table (CASA 6.5.1), and pgaudit logs no bind parameters. A role
+//! change's `PASSWORD '...'` literal is redacted from the message.
 //!
 //! How far each file has been read is kept in `db_server_log_cursor`, and a line
 //! is identified by Postgres' own `(session_id, line_num)`, so a restart or a
@@ -77,12 +79,16 @@ pub fn spawn(pool: PgPool) {
     };
     let retention_days = crate::config::db_server_log_retention_days();
     tokio::spawn(async move {
-        // The app's own login, whose boot-time IF NOT EXISTS checks are skipped.
+        // The login that runs the boot-time IF NOT EXISTS checks, which are
+        // skipped: the configured migrate login, else this pool's own login.
         // Unknown (query failed) = nothing is skipped.
-        let app_user: Option<String> = sqlx::query_scalar("SELECT current_user::text")
-            .fetch_one(&pool)
-            .await
-            .ok();
+        let app_user: Option<String> = match crate::config::db_server_log_schema_user() {
+            Some(user) => Some(user),
+            None => sqlx::query_scalar("SELECT session_user::text")
+                .fetch_one(&pool)
+                .await
+                .ok(),
+        };
         info!(target: "worker", dir = %dir.display(), retention_days, app_user = ?app_user, "db server log ingester started");
         let mut last_prune: Option<Instant> = None;
         loop {
@@ -147,7 +153,10 @@ pub(crate) fn parse_line(line: &str, app_user: Option<&str>) -> Option<ServerLog
             .get("pid")
             .and_then(Value::as_i64)
             .and_then(|pid| i32::try_from(pid).ok()),
-        message: message.chars().take(MAX_MESSAGE_CHARS).collect(),
+        message: redact_passwords(message)
+            .chars()
+            .take(MAX_MESSAGE_CHARS)
+            .collect(),
         session_id: text("session_id")?.to_owned(),
         line_num: value.get("line_num").and_then(Value::as_i64)?,
     })
@@ -211,6 +220,74 @@ fn is_boot_schema_check(message: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// The message with every `PASSWORD '...'` literal replaced by
+/// `PASSWORD '<redacted>'`. pgaudit logs a role change's statement text, so a
+/// `CREATE / ALTER ROLE ... PASSWORD 'plain'` would otherwise keep a password
+/// (or a SCRAM verifier) in the table for its whole retention (CASA 6.5.1).
+/// Matches the keyword in any case, with any whitespace before the literal,
+/// and handles `''` inside it. An unterminated literal is cut at the end.
+pub(crate) fn redact_passwords(message: &str) -> String {
+    const KEYWORD: &str = "PASSWORD";
+    const REDACTED: &str = "'<redacted>'";
+    let upper = message.to_ascii_uppercase();
+    let bytes = message.as_bytes();
+    let mut out = String::with_capacity(message.len());
+    let mut copied = 0;
+    let mut search = 0;
+    while let Some(found) = upper[search..].find(KEYWORD) {
+        let start = search + found;
+        let after = start + KEYWORD.len();
+        search = after;
+        // A whole word: not part of `password_encryption` or `xpassword`.
+        // Inside a quoted string or identifier (`'PASSWORD'`) it isn't the keyword.
+        let word_before = start > 0
+            && (is_word_byte(bytes[start - 1]) || matches!(bytes[start - 1], b'\'' | b'"'));
+        let word_after = after < bytes.len() && is_word_byte(bytes[after]);
+        if word_before || word_after {
+            continue;
+        }
+        let mut quote = after;
+        while quote < bytes.len() && bytes[quote].is_ascii_whitespace() {
+            quote += 1;
+        }
+        if quote >= bytes.len() || bytes[quote] != b'\'' {
+            continue;
+        }
+        // Find the closing quote; `''` is an escaped quote inside the literal.
+        let mut end = quote + 1;
+        loop {
+            match bytes[end..].iter().position(|&b| b == b'\'') {
+                Some(offset) => {
+                    let at = end + offset;
+                    if bytes.get(at + 1) == Some(&b'\'') {
+                        end = at + 2;
+                        continue;
+                    }
+                    end = at + 1;
+                    break;
+                }
+                None => {
+                    end = bytes.len();
+                    break;
+                }
+            }
+        }
+        out.push_str(&message[copied..quote]);
+        out.push_str(REDACTED);
+        copied = end;
+        search = end;
+        if search >= bytes.len() {
+            break;
+        }
+    }
+    out.push_str(&message[copied..]);
+    out
+}
+
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 /// `application_name=psql` at the end of a "connection authorized" message.
@@ -661,5 +738,55 @@ mod tests {
             .execute(&pool)
             .await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redacts_password_literals_in_role_changes() {
+        assert_eq!(
+            redact_passwords("ALTER ROLE x PASSWORD 'hunter2'"),
+            "ALTER ROLE x PASSWORD '<redacted>'"
+        );
+        assert_eq!(
+            redact_passwords(
+                "create role y login encrypted password\n  'a''b,c' valid until 'infinity'"
+            ),
+            "create role y login encrypted password\n  '<redacted>' valid until 'infinity'"
+        );
+        assert_eq!(
+            redact_passwords(
+                "ALTER ROLE a PASSWORD 'SCRAM-SHA-256$4096:abc'; ALTER ROLE b PASSWORD 'p'"
+            ),
+            "ALTER ROLE a PASSWORD '<redacted>'; ALTER ROLE b PASSWORD '<redacted>'"
+        );
+        // Unterminated: everything after the quote goes.
+        assert_eq!(
+            redact_passwords("ALTER ROLE a PASSWORD 'cut off"),
+            "ALTER ROLE a PASSWORD '<redacted>'"
+        );
+        // Not a password literal: left as it is.
+        for kept in [
+            "ALTER ROLE a PASSWORD NULL",
+            "ALTER SYSTEM SET password_encryption = 'scram-sha-256'",
+            "SELECT 'PASSWORD' AS label",
+            "ALTER TABLE t ADD COLUMN xpassword 'x'",
+        ] {
+            assert_eq!(redact_passwords(kept), kept);
+        }
+    }
+
+    #[test]
+    fn audit_line_with_a_password_is_saved_redacted() {
+        let line = sample(
+            "s-pw",
+            1,
+            r#""user":"rwayve","dbname":"rwayve_prod","remote_host":"[local]","error_severity":"LOG","message":"AUDIT: SESSION,1,1,ROLE,ALTER ROLE,,,ALTER ROLE wayve_worker PASSWORD 'SCRAM-SHA-256$4096:c2FsdA==$a:b',<not logged>","application_name":"psql""#,
+        );
+        let parsed = parse(&line).unwrap_or_else(|| panic!("audit kept"));
+        assert!(
+            !parsed.message.contains("SCRAM-SHA-256"),
+            "{}",
+            parsed.message
+        );
+        assert!(parsed.message.contains("PASSWORD '<redacted>'"));
     }
 }

@@ -65,6 +65,22 @@ pub fn database_url() -> String {
     wayve_db::config::database_url()
 }
 
+/// The boot schema checks' own login (`DATABASE_MIGRATE_URL`), if set. See
+/// `wayve_db::config::database_migrate_url`. Never log it: it holds a password.
+pub fn database_migrate_url() -> Option<String> {
+    wayve_db::config::database_migrate_url()
+}
+
+/// Whether this process runs the boot-time schema checks (`DB_SCHEMA_CHECKS`,
+/// default on). Prod turns them off on the worker containers: their login has
+/// no schema rights, and the API container runs them on the migrate login.
+pub fn db_schema_checks_enabled() -> bool {
+    !matches!(
+        env::var("DB_SCHEMA_CHECKS").ok().as_deref().map(str::trim),
+        Some("off" | "0" | "false")
+    )
+}
+
 // Every environment-specific value goes through this module, or `external.rs` for
 // external endpoint URLs. Accessors read the process env on each call so that
 // env-mutating tests keep working. To add a setting, add an accessor here plus an
@@ -217,6 +233,13 @@ pub fn audit_retention_days() -> i32 {
 /// ingester off, as in dev and CI.
 pub fn db_server_log_dir() -> Option<std::path::PathBuf> {
     var_opt("DB_SERVER_LOG_DIR").map(std::path::PathBuf::from)
+}
+
+/// The login whose boot-time `IF NOT EXISTS` schema checks `db_server_logs`
+/// leaves out (`DB_SERVER_LOG_SCHEMA_USER`; prod: `wayve_migrator`). Unset: the
+/// ingester's own login, for setups where the app runs its checks itself.
+pub fn db_server_log_schema_user() -> Option<String> {
+    var_opt("DB_SERVER_LOG_SCHEMA_USER")
 }
 
 /// Retention window in days for `db_server_logs` (Postgres connections, failed
