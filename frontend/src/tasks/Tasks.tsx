@@ -34,9 +34,14 @@ import {
   type TaskStatusRow,
 } from "../api/taskStatuses";
 import { Link as LinkIcon } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
-import { taskShareText, taskShareUrl } from "./taskShareLink";
+import { taskPath, taskShareText, taskShareUrl } from "./taskShareLink";
 import { copyText } from "../utils/clipboard";
 import { useGlobalSearch } from "../search/SearchContext";
 import Modal from "../components/Modal";
@@ -900,9 +905,13 @@ export default function Tasks({
   // expands it inline instead of opening the edit modal.
   const inSplitPane = useInSplitPane();
   const [searchParams] = useSearchParams();
+  // `/tasks/:taskNumber` — the open task's # number (task_number, else id).
+  const { taskNumber: taskNumberParam } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
-  // Closing a task that was opened from a `?task=` chat link returns the user
-  // to Messages rather than dropping them on the full task list.
+  // A task opened by following a link inside the app (chat, email, …) goes
+  // back to that page when closed. One opened from a reloaded or pasted URL
+  // has nowhere in-app to go back to, so it stays on the task list.
   const openedFromDeepLink = useRef(false);
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [copiedTaskId, setCopiedTaskId] = useState<number | null>(null);
@@ -1437,9 +1446,36 @@ export default function Tasks({
     setCreating(false);
     if (openedFromDeepLink.current) {
       openedFromDeepLink.current = false;
-      navigate("/chat");
+      void navigate(-1);
+      return;
     }
+    setTaskUrl(null);
   };
+
+  // Boards without their own detail page (plain Tasks) show the open task in
+  // the address bar as `/tasks/<n>`, so the URL can be copied or reloaded.
+  // Only on the Tasks page itself: in a split pane the route is a tab's path,
+  // and navigating would rewrite the main window's URL instead.
+  const syncTaskUrl =
+    !config.detailPath &&
+    !inSplitPane &&
+    (location.pathname === "/tasks" || location.pathname.startsWith("/tasks/"));
+
+  function setTaskUrl(task: Task | null) {
+    if (!syncTaskUrl) return;
+    const taskNumber = task ? String(task.task_number ?? task.id) : null;
+    // Opening marks the task applied so the deep-link effect doesn't reopen it;
+    // closing clears it so a later link to the same task opens again.
+    deepLinkApplied.current = taskNumber ? `num:${taskNumber}` : null;
+    // Other query params survive; legacy `?task=` / `?ref=` fold into the path.
+    const rest = new URLSearchParams(searchParams);
+    rest.delete("task");
+    rest.delete("ref");
+    const query = rest.toString();
+    const target = `${taskNumber ? taskPath(taskNumber) : "/tasks"}${query ? `?${query}` : ""}`;
+    if (target === `${location.pathname}${location.search}`) return;
+    void navigate(target, { replace: true });
+  }
 
   const openCreate = () => {
     openedFromDeepLink.current = false;
@@ -1490,6 +1526,7 @@ export default function Tasks({
     setExistingAttachments([]);
     setEditSurface(surface);
     setCreating(true);
+    setTaskUrl(task);
     if (config.features.attachments && config.api.listAttachments) {
       setAttachmentsLoading(true);
       config.api
@@ -1562,18 +1599,19 @@ export default function Tasks({
     });
   };
 
-  // Open the target task once tasks have loaded. `task` is the database id, used
-  // by legacy URLs; `ref` is the #<n> from a copied task snippet (task_number,
-  // falling back to id). An already-opened value is skipped so closing the task
-  // doesn't reopen it.
+  // Open the target task once tasks have loaded. `/tasks/<n>` (and the older
+  // `?ref=<n>`) is the task's # number (task_number, falling back to id);
+  // `?task=` is the database id, used by legacy URLs. An already-opened value
+  // is skipped so closing the task doesn't reopen it.
   useEffect(() => {
     if (loading) return;
     const taskParam = searchParams.get("task");
-    const refParam = searchParams.get("ref");
-    if (!taskParam && !refParam) return;
-    const rawKey = taskParam != null ? `id:${taskParam}` : `ref:${refParam}`;
+    // `?ref=` is the old query form of /tasks/<n>; existing chat messages use it.
+    const numberParam = taskNumberParam ?? searchParams.get("ref");
+    if (!taskParam && !numberParam) return;
+    const rawKey = taskParam != null ? `id:${taskParam}` : `num:${numberParam}`;
     if (deepLinkApplied.current === rawKey) return;
-    const n = Number(taskParam ?? refParam);
+    const n = Number(taskParam ?? numberParam);
     if (!Number.isFinite(n)) return;
     const target =
       taskParam != null
@@ -1583,12 +1621,15 @@ export default function Tasks({
     if (!target) return;
     deepLinkApplied.current = rawKey;
     // Deferred for the same React 19 cascading-render reason as loadTasks above.
+    // "default" is the key of the entry the browser loaded directly (reload,
+    // pasted URL, new tab); any in-app navigation gets a generated key.
+    const cameFromInApp = location.key !== "default";
     const timer = window.setTimeout(() => {
       openEditor(target);
-      openedFromDeepLink.current = true;
+      openedFromDeepLink.current = cameFromInApp;
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [loading, tasks, searchParams]);
+  }, [loading, tasks, searchParams, taskNumberParam, location.key]);
 
   const onPickFiles = (event: React.ChangeEvent<HTMLInputElement>) => {
     const list = event.target.files;

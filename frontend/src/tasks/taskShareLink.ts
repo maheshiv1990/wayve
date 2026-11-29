@@ -20,9 +20,9 @@ export function taskShareUrl(
   return `${origin.replace(/\/$/, "")}${detailPath}`;
 }
 
-/** In-app route that opens a task from a `#<n> …` reference in chat. */
-export function taskRefPath(ref: number): string {
-  return `/tasks?ref=${ref}`;
+/** In-app route of a task by its `#<n>` (task_number, else id), e.g. "/tasks/42". */
+export function taskPath(taskNumber: number | string): string {
+  return `/tasks/${taskNumber}`;
 }
 
 // `#42 Task name` — the number is task_number when present, otherwise the row id.

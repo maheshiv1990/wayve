@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   taskShareText,
   taskShareUrl,
-  taskRefPath,
+  taskPath,
   peelTaskRefTrailing,
 } from "../../tasks/taskShareLink";
 
@@ -40,9 +40,9 @@ describe("taskShareUrl", () => {
   });
 });
 
-describe("taskRefPath", () => {
-  it("builds an in-app ref route", () => {
-    expect(taskRefPath(42)).toBe("/tasks?ref=42");
+describe("taskPath", () => {
+  it("builds the task's /tasks/<n> route", () => {
+    expect(taskPath(42)).toBe("/tasks/42");
   });
 });
 
