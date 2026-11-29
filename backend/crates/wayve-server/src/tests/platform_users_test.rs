@@ -63,11 +63,8 @@ mod tests {
                 .bind(id)
                 .execute(pool)
                 .await;
-            // notes is RLS-FORCEd; delete under the bypass GUC so cleanup runs.
+            // notes is RLS-FORCEd; the pool login (superuser or BYPASSRLS) still deletes.
             if let Ok(mut tx) = pool.begin().await {
-                let _ = sqlx::query("SELECT set_config('app.bypass', 'on', true)")
-                    .execute(&mut *tx)
-                    .await;
                 let _ = sqlx::query("DELETE FROM notes WHERE user_id = $1")
                     .bind(id)
                     .execute(&mut *tx)
@@ -140,12 +137,8 @@ mod tests {
         // Seed exactly one note so the personal user's storage_bytes equals the
         // note body length (a fresh user has no emails/files/chat/tasks).
         let note_body = "platform-users-test-note-30byte"; // 31 bytes
-        // notes is RLS-FORCEd; seed the note under the bypass GUC (test setup).
+        // notes is RLS-FORCEd; the pool login (superuser or BYPASSRLS) seeds it.
         let mut note_tx = pool.begin().await.unwrap_or_else(|e| panic!("begin: {e}"));
-        sqlx::query("SELECT set_config('app.bypass', 'on', true)")
-            .execute(&mut *note_tx)
-            .await
-            .unwrap_or_else(|e| panic!("bypass: {e}"));
         sqlx::query("INSERT INTO notes (user_id, content) VALUES ($1, $2)")
             .bind(personal_id)
             .bind(note_body)
@@ -220,10 +213,6 @@ mod tests {
         let (org_user_id, org_id) = make_org_owner(&pool, &random_email()).await;
 
         let mut note_tx = pool.begin().await.unwrap_or_else(|e| panic!("begin: {e}"));
-        sqlx::query("SELECT set_config('app.bypass', 'on', true)")
-            .execute(&mut *note_tx)
-            .await
-            .unwrap_or_else(|e| panic!("bypass: {e}"));
         sqlx::query("INSERT INTO notes (user_id, content) VALUES ($1, 'bye')")
             .bind(personal_id)
             .execute(&mut *note_tx)
@@ -279,10 +268,6 @@ mod tests {
         assert_eq!(users_left, 0, "personal user row should be gone");
 
         let mut tx = pool.begin().await.unwrap_or_else(|e| panic!("begin: {e}"));
-        sqlx::query("SELECT set_config('app.bypass', 'on', true)")
-            .execute(&mut *tx)
-            .await
-            .unwrap_or_else(|e| panic!("bypass: {e}"));
         let notes_left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes WHERE user_id = $1")
             .bind(personal_id)
             .fetch_one(&mut *tx)

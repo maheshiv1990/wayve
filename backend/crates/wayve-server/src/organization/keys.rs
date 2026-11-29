@@ -679,9 +679,8 @@ pub async fn list_member_notes(
     ensure_member_of(pool.get_ref(), organization_id, target_user_id).await?;
 
     // notes is RLS-enabled and this RBAC-gated recovery reads another member's
-    // rows, so it needs the bypass GUC.
-    let mut tx = pool.begin().await?;
-    crate::db::apply_rls_bypass(&mut tx).await?;
+    // rows, so it runs as privileged work (`begin_privileged`).
+    let mut tx = crate::db::begin_privileged(&pool).await?;
     let rows = sqlx::query(
         "SELECT id, title, content, created_at, updated_at
          FROM notes

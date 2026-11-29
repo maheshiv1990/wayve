@@ -1,22 +1,19 @@
 //! Row-Level Security isolation for the `notes` table: a user reads and writes
 //! only their own notes, a connection with no GUC set sees nothing at all, and
-//! only `app.bypass` sees everything. The policy lives in infra/postgres/init.sql,
-//! which the test database must have applied. Every assertion pins specific note
-//! ids, so these hold against a shared test database that has other rows in it.
+//! setting `app.bypass` (the removed self-service flag) opens nothing. The
+//! policy lives in infra/postgres/init.sql, which the test database must have
+//! applied. Every assertion pins specific note ids, so these hold against a
+//! shared test database that has other rows in it.
 
 #[cfg(test)]
 mod tests {
     use crate::test_support::{insert_local_user, random_email, test_pool};
     use sqlx::{PgPool, Postgres, Transaction};
 
-    /// Seeds a note through the bypass GUC, since setup must not be subject to
-    /// the policy under test. Returns the note id.
+    /// Seeds a note on the pool login (superuser or BYPASSRLS), since setup must
+    /// not be subject to the policy under test. Returns the note id.
     async fn seed_note(pool: &PgPool, user_id: i32, body: &str) -> i32 {
         let mut tx = pool.begin().await.unwrap_or_else(|e| panic!("begin: {e}"));
-        sqlx::query("SELECT set_config('app.bypass', 'on', true)")
-            .execute(&mut *tx)
-            .await
-            .unwrap_or_else(|e| panic!("bypass: {e}"));
         let id: i32 =
             sqlx::query_scalar("INSERT INTO notes (user_id, content) VALUES ($1, $2) RETURNING id")
                 .bind(user_id)
@@ -56,9 +53,6 @@ mod tests {
 
     async fn cleanup(pool: &PgPool, note_ids: &[i32], user_ids: &[i32]) {
         if let Ok(mut tx) = pool.begin().await {
-            let _ = sqlx::query("SELECT set_config('app.bypass', 'on', true)")
-                .execute(&mut *tx)
-                .await;
             let _ = sqlx::query("DELETE FROM notes WHERE id = ANY($1)")
                 .bind(note_ids)
                 .execute(&mut *tx)
@@ -138,7 +132,9 @@ mod tests {
                 .fetch_one(&mut *tx)
                 .await
                 .unwrap_or_else(|e| panic!("count: {e}"));
-            assert_eq!(n, 2, "bypass must see all notes");
+            // The old self-service bypass flag no longer opens anything
+            // (CASA 3.1.4): no policy reads `app.bypass` any more.
+            assert_eq!(n, 0, "setting app.bypass must not reveal any note");
             let _ = tx.rollback().await;
         }
 

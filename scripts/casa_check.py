@@ -689,6 +689,9 @@ REQUIRED_CONTROLS = [
      lambda t: _need(fn_body(t, "build_cors"), "build_cors", [r"\.allowed_origin\("],
                      [r"Cors::permissive", r"allow_any_origin", r"allowed_origin_fn", r"send_wildcard"])),
     ("rls-restricted-role", ["3.1.4"], f"{SRV}/db.rs", lambda t: _need(t, "db.rs", [r"SET LOCAL ROLE wayve_app"])),
+    # No self-service RLS bypass: a GUC any session can set is not a privilege.
+    ("rls-no-bypass-flag", ["3.1.4", "5.1.8"], "infra/postgres/init.sql",
+     lambda t: _need(t, "init.sql", [r"CREATE POLICY"], [r"current_setting\('app\.bypass'"])),
     # The RLS role is granted table by table: never every table, and never
     # future tables by default (they could be credential tables).
     ("rls-role-least-privilege", ["3.1.4", "5.1.8"], "infra/postgres/init.sql",

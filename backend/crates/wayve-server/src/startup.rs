@@ -329,16 +329,14 @@ pub async fn ensure_email_schema(pool: &PgPool) {
             IF NOT EXISTS (SELECT 1 FROM pg_policies
                            WHERE tablename = 'email_threads' AND policyname = 'email_threads_rls') THEN
                 CREATE POLICY email_threads_rls ON email_threads
-                USING (current_setting('app.bypass', true) = 'on'
-                  OR EXISTS (
+                USING (EXISTS (
                       SELECT 1 FROM email_accounts ea
                       WHERE ea.id = email_threads.account_id
                         AND ( ea.user_id = nullif(current_setting('app.user_id', true), '')::int
                            OR EXISTS (SELECT 1 FROM shared_inbox_members sm
                                       WHERE sm.account_id = ea.id
                                         AND sm.user_id = nullif(current_setting('app.user_id', true), '')::int))))
-                WITH CHECK (current_setting('app.bypass', true) = 'on'
-                  OR EXISTS (
+                WITH CHECK (EXISTS (
                       SELECT 1 FROM email_accounts ea
                       WHERE ea.id = email_threads.account_id
                         AND ( ea.user_id = nullif(current_setting('app.user_id', true), '')::int
@@ -353,10 +351,8 @@ pub async fn ensure_email_schema(pool: &PgPool) {
             IF NOT EXISTS (SELECT 1 FROM pg_policies
                            WHERE tablename = 'email_thread_meta' AND policyname = 'email_thread_meta_rls') THEN
                 CREATE POLICY email_thread_meta_rls ON email_thread_meta
-                USING (current_setting('app.bypass', true) = 'on'
-                  OR EXISTS (SELECT 1 FROM emails e WHERE e.id = email_thread_meta.email_id))
-                WITH CHECK (current_setting('app.bypass', true) = 'on'
-                  OR EXISTS (SELECT 1 FROM emails e WHERE e.id = email_thread_meta.email_id));
+                USING (EXISTS (SELECT 1 FROM emails e WHERE e.id = email_thread_meta.email_id))
+                WITH CHECK (EXISTS (SELECT 1 FROM emails e WHERE e.id = email_thread_meta.email_id));
             END IF;
          END $$"#,
         // Shared inboxes: /api/emails and /api/accounts JOIN against these on every
@@ -1106,6 +1102,14 @@ pub async fn connect_db_and_migrate(role: RuntimeRole) -> PgPool {
     let max_db_connections = config::db_max_connections(role);
     info!(max_db_connections, "Database pool size selected");
     let pool = wayve_db::pool::connect_with_retries(&db_url, max_db_connections).await;
+
+    // Authorized cross-tenant work (`db::begin_privileged`) runs on its own
+    // BYPASSRLS login when one is configured, so the main login can do without.
+    if let Some(priv_url) = config::database_priv_url() {
+        let priv_pool = wayve_db::pool::connect_with_retries(&priv_url, 10).await;
+        crate::db::init_priv_pool(priv_pool);
+        info!(target: "startup", "privileged pool connected");
+    }
 
     // The schema checks need the schema owner's rights. In prod the app's login
     // has none: the API container runs them on the migrate login

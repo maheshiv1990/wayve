@@ -371,14 +371,13 @@ pub async fn update_platform_member_role(
 
 /// Load the profile and storage breakdown behind the member detail page. Callers
 /// MUST authorize membership first: this helper does no access control of its own,
-/// and it runs with the RLS bypass GUC because it sums storage across RLS-enabled
+/// and it runs as privileged work (`begin_privileged`) because it sums storage across RLS-enabled
 /// tables for an arbitrary user.
 async fn load_member_detail(
     pool: &PgPool,
     user_id: i32,
 ) -> std::result::Result<Option<serde_json::Value>, crate::error::AppError> {
-    let mut tx = pool.begin().await?;
-    crate::db::apply_rls_bypass(&mut tx).await?;
+    let mut tx = crate::db::begin_privileged(pool).await?;
 
     let user = sqlx::query(
         r#"

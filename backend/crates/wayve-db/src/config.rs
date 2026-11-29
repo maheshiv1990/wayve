@@ -43,6 +43,16 @@ pub fn database_migrate_url() -> Option<String> {
         .filter(|url| !url.is_empty())
 }
 
+/// The privileged pool's connection string (`DATABASE_PRIV_URL`): a BYPASSRLS
+/// login for authorized cross-tenant work (`db::begin_privileged`). `None` when
+/// unset or blank: that work runs on the main pool.
+pub fn database_priv_url() -> Option<String> {
+    env::var("DATABASE_PRIV_URL")
+        .ok()
+        .map(|url| url.trim().to_string())
+        .filter(|url| !url.is_empty())
+}
+
 /// Resolve the max-connections pool size. The caller supplies `default` so the
 /// per-role policy stays in wayve-server, where `RuntimeRole` lives.
 /// `DATABASE_MAX_CONNECTIONS` wins whenever it parses.

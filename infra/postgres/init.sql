@@ -3047,12 +3047,10 @@ ALTER TABLE notes FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS notes_rls ON notes;
 CREATE POLICY notes_rls ON notes
     USING (
-        current_setting('app.bypass', true) = 'on'
-        OR user_id = nullif(current_setting('app.user_id', true), '')::int
+        user_id = nullif(current_setting('app.user_id', true), '')::int
     )
     WITH CHECK (
-        current_setting('app.bypass', true) = 'on'
-        OR user_id = nullif(current_setting('app.user_id', true), '')::int
+        user_id = nullif(current_setting('app.user_id', true), '')::int
     );
 
 -- RLS phase 2, batch 2 — the rest of the user-private tables. Same user-scoped
@@ -3078,8 +3076,8 @@ BEGIN
         EXECUTE format(
             'CREATE POLICY %I ON %I USING (%s) WITH CHECK (%s)',
             t || '_rls', t,
-            format($f$current_setting('app.bypass', true) = 'on' OR %I = nullif(current_setting('app.user_id', true), '')::int$f$, owner_col),
-            format($f$current_setting('app.bypass', true) = 'on' OR %I = nullif(current_setting('app.user_id', true), '')::int$f$, owner_col)
+            format($f$%I = nullif(current_setting('app.user_id', true), '')::int$f$, owner_col),
+            format($f$%I = nullif(current_setting('app.user_id', true), '')::int$f$, owner_col)
         );
     END LOOP;
 END $$;
@@ -3090,13 +3088,11 @@ ALTER TABLE meeting_participants FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS meeting_participants_rls ON meeting_participants;
 CREATE POLICY meeting_participants_rls ON meeting_participants
     USING (
-        current_setting('app.bypass', true) = 'on'
-        OR EXISTS (SELECT 1 FROM meetings m WHERE m.id = meeting_participants.meeting_id
+        EXISTS (SELECT 1 FROM meetings m WHERE m.id = meeting_participants.meeting_id
                    AND m.user_id = nullif(current_setting('app.user_id', true), '')::int)
     )
     WITH CHECK (
-        current_setting('app.bypass', true) = 'on'
-        OR EXISTS (SELECT 1 FROM meetings m WHERE m.id = meeting_participants.meeting_id
+        EXISTS (SELECT 1 FROM meetings m WHERE m.id = meeting_participants.meeting_id
                    AND m.user_id = nullif(current_setting('app.user_id', true), '')::int)
     );
 
@@ -3113,8 +3109,7 @@ ALTER TABLE emails FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS emails_rls ON emails;
 CREATE POLICY emails_rls ON emails
     USING (
-        current_setting('app.bypass', true) = 'on'
-        OR (source = 'wayve'
+        (source = 'wayve'
             AND recipient_user_id = nullif(current_setting('app.user_id', true), '')::int)
         OR EXISTS (
             SELECT 1 FROM email_accounts ea
@@ -3125,8 +3120,7 @@ CREATE POLICY emails_rls ON emails
                               AND sm.user_id = nullif(current_setting('app.user_id', true), '')::int)))
     )
     WITH CHECK (
-        current_setting('app.bypass', true) = 'on'
-        OR (source = 'wayve'
+        (source = 'wayve'
             AND recipient_user_id = nullif(current_setting('app.user_id', true), '')::int)
         OR EXISTS (
             SELECT 1 FROM email_accounts ea
@@ -3141,12 +3135,10 @@ ALTER TABLE email_attachments FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS email_attachments_rls ON email_attachments;
 CREATE POLICY email_attachments_rls ON email_attachments
     USING (
-        current_setting('app.bypass', true) = 'on'
-        OR EXISTS (SELECT 1 FROM emails e WHERE e.id = email_attachments.email_id)
+        EXISTS (SELECT 1 FROM emails e WHERE e.id = email_attachments.email_id)
     )
     WITH CHECK (
-        current_setting('app.bypass', true) = 'on'
-        OR EXISTS (SELECT 1 FROM emails e WHERE e.id = email_attachments.email_id)
+        EXISTS (SELECT 1 FROM emails e WHERE e.id = email_attachments.email_id)
     );
 
 -- Threading tables follow their mail: a conversation is visible to whoever can
@@ -3159,8 +3151,7 @@ ALTER TABLE email_threads FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS email_threads_rls ON email_threads;
 CREATE POLICY email_threads_rls ON email_threads
     USING (
-        current_setting('app.bypass', true) = 'on'
-        OR EXISTS (
+        EXISTS (
             SELECT 1 FROM email_accounts ea
             WHERE ea.id = email_threads.account_id
               AND ( ea.user_id = nullif(current_setting('app.user_id', true), '')::int
@@ -3169,8 +3160,7 @@ CREATE POLICY email_threads_rls ON email_threads
                               AND sm.user_id = nullif(current_setting('app.user_id', true), '')::int)))
     )
     WITH CHECK (
-        current_setting('app.bypass', true) = 'on'
-        OR EXISTS (
+        EXISTS (
             SELECT 1 FROM email_accounts ea
             WHERE ea.id = email_threads.account_id
               AND ( ea.user_id = nullif(current_setting('app.user_id', true), '')::int
@@ -3183,12 +3173,10 @@ ALTER TABLE email_thread_meta FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS email_thread_meta_rls ON email_thread_meta;
 CREATE POLICY email_thread_meta_rls ON email_thread_meta
     USING (
-        current_setting('app.bypass', true) = 'on'
-        OR EXISTS (SELECT 1 FROM emails e WHERE e.id = email_thread_meta.email_id)
+        EXISTS (SELECT 1 FROM emails e WHERE e.id = email_thread_meta.email_id)
     )
     WITH CHECK (
-        current_setting('app.bypass', true) = 'on'
-        OR EXISTS (SELECT 1 FROM emails e WHERE e.id = email_thread_meta.email_id)
+        EXISTS (SELECT 1 FROM emails e WHERE e.id = email_thread_meta.email_id)
     );
 
 
@@ -3214,22 +3202,18 @@ ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE messages FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS messages_rls ON messages;
 CREATE POLICY messages_rls ON messages
-    USING (current_setting('app.bypass', true) = 'on'
-           OR sender_id   = nullif(current_setting('app.user_id', true), '')::int
+    USING (sender_id   = nullif(current_setting('app.user_id', true), '')::int
            OR receiver_id = nullif(current_setting('app.user_id', true), '')::int)
-    WITH CHECK (current_setting('app.bypass', true) = 'on'
-           OR sender_id   = nullif(current_setting('app.user_id', true), '')::int
+    WITH CHECK (sender_id   = nullif(current_setting('app.user_id', true), '')::int
            OR receiver_id = nullif(current_setting('app.user_id', true), '')::int);
 
 ALTER TABLE channels ENABLE ROW LEVEL SECURITY;
 ALTER TABLE channels FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS channels_rls ON channels;
 CREATE POLICY channels_rls ON channels
-    USING (current_setting('app.bypass', true) = 'on'
-           OR created_by = nullif(current_setting('app.user_id', true), '')::int
+    USING (created_by = nullif(current_setting('app.user_id', true), '')::int
            OR app_is_channel_member(id, nullif(current_setting('app.user_id', true), '')::int))
-    WITH CHECK (current_setting('app.bypass', true) = 'on'
-           OR created_by = nullif(current_setting('app.user_id', true), '')::int);
+    WITH CHECK (created_by = nullif(current_setting('app.user_id', true), '')::int);
 
 DO $$
 DECLARE t text;
@@ -3241,8 +3225,8 @@ BEGIN
         EXECUTE format(
             'CREATE POLICY %I ON %I USING (%s) WITH CHECK (%s)',
             t || '_rls', t,
-            $f$current_setting('app.bypass', true) = 'on' OR app_is_channel_member(channel_id, nullif(current_setting('app.user_id', true), '')::int)$f$,
-            $f$current_setting('app.bypass', true) = 'on' OR app_is_channel_member(channel_id, nullif(current_setting('app.user_id', true), '')::int)$f$
+            $f$app_is_channel_member(channel_id, nullif(current_setting('app.user_id', true), '')::int)$f$,
+            $f$app_is_channel_member(channel_id, nullif(current_setting('app.user_id', true), '')::int)$f$
         );
     END LOOP;
 END $$;
@@ -3251,11 +3235,9 @@ ALTER TABLE channel_join_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE channel_join_requests FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS channel_join_requests_rls ON channel_join_requests;
 CREATE POLICY channel_join_requests_rls ON channel_join_requests
-    USING (current_setting('app.bypass', true) = 'on'
-           OR user_id = nullif(current_setting('app.user_id', true), '')::int
+    USING (user_id = nullif(current_setting('app.user_id', true), '')::int
            OR app_is_channel_member(channel_id, nullif(current_setting('app.user_id', true), '')::int))
-    WITH CHECK (current_setting('app.bypass', true) = 'on'
-           OR user_id = nullif(current_setting('app.user_id', true), '')::int);
+    WITH CHECK (user_id = nullif(current_setting('app.user_id', true), '')::int);
 
 -- An attachment is visible to the uploader (which also covers the window
 -- between upload and send, when both target columns are still NULL) and to
@@ -3270,13 +3252,11 @@ ALTER TABLE chat_attachments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_attachments FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS chat_attachments_rls ON chat_attachments;
 CREATE POLICY chat_attachments_rls ON chat_attachments
-    USING (current_setting('app.bypass', true) = 'on'
-           OR uploader_id = nullif(current_setting('app.user_id', true), '')::int
+    USING (uploader_id = nullif(current_setting('app.user_id', true), '')::int
            OR EXISTS (SELECT 1 FROM messages m WHERE m.id = chat_attachments.message_id)
            OR EXISTS (SELECT 1 FROM channel_messages cm
                        WHERE cm.id = chat_attachments.channel_message_id))
-    WITH CHECK (current_setting('app.bypass', true) = 'on'
-           OR uploader_id = nullif(current_setting('app.user_id', true), '')::int);
+    WITH CHECK (uploader_id = nullif(current_setting('app.user_id', true), '')::int);
 
 -- Reactions are visible to whoever can see the message they hang off. The
 -- EXISTS subqueries lean on the policies above: under `wayve_app`, `messages`
@@ -3288,11 +3268,9 @@ ALTER TABLE message_reactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE message_reactions FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS message_reactions_rls ON message_reactions;
 CREATE POLICY message_reactions_rls ON message_reactions
-    USING (current_setting('app.bypass', true) = 'on'
-           OR EXISTS (SELECT 1 FROM messages m WHERE m.id = message_reactions.message_id)
+    USING (EXISTS (SELECT 1 FROM messages m WHERE m.id = message_reactions.message_id)
            OR EXISTS (SELECT 1 FROM channel_messages cm WHERE cm.id = message_reactions.channel_message_id))
-    WITH CHECK (current_setting('app.bypass', true) = 'on'
-           OR (user_id = nullif(current_setting('app.user_id', true), '')::int
+    WITH CHECK ((user_id = nullif(current_setting('app.user_id', true), '')::int
                AND (EXISTS (SELECT 1 FROM messages m WHERE m.id = message_reactions.message_id)
                     OR EXISTS (SELECT 1 FROM channel_messages cm WHERE cm.id = message_reactions.channel_message_id))));
 
@@ -3331,12 +3309,10 @@ ALTER TABLE email_contacts FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS email_contacts_rls ON email_contacts;
 CREATE POLICY email_contacts_rls ON email_contacts
     USING (
-        current_setting('app.bypass', true) = 'on'
-        OR user_id = nullif(current_setting('app.user_id', true), '')::int
+        user_id = nullif(current_setting('app.user_id', true), '')::int
     )
     WITH CHECK (
-        current_setting('app.bypass', true) = 'on'
-        OR user_id = nullif(current_setting('app.user_id', true), '')::int
+        user_id = nullif(current_setting('app.user_id', true), '')::int
     );
 
 -- Lookup indexes for hot paths: case-insensitive username/email login and

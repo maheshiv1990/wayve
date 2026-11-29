@@ -17,6 +17,7 @@
 use crate::error::AppError;
 use sqlx::{PgPool, Postgres, Transaction};
 use std::future::Future;
+use std::sync::OnceLock;
 
 #[allow(dead_code)]
 pub async fn with_tx<R, F, Fut>(pool: &PgPool, f: F) -> Result<R, AppError>
@@ -32,17 +33,16 @@ where
 
 // Row-Level Security session context.
 //
-// RLS policies filter on Postgres GUCs naming the caller: `app.user_id` is the row
-// owner, `app.bypass = 'on'` marks privileged, already-authorized cross-tenant work
-// (platform aggregates, member recovery, org teardown, workers). Both are
-// transaction-local, so a pooled connection can never leak one request's context
-// into the next.
+// RLS policies filter on the transaction-local GUC `app.user_id`, the row owner,
+// so a pooled connection can never leak one request's context into the next.
+// There is no bypass flag: a setting any session can set for itself can't
+// separate privileged work from an injected query (CASA 3.1.4).
 //
-// The connecting role is a SUPERUSER and bypasses RLS unconditionally, so a
-// user-scoped transaction must also `SET LOCAL ROLE wayve_app` (restricted,
-// non-superuser) or the policy never engages. Policies are deny-by-default, so
-// every access path to an RLS-enabled table must run inside one of the helpers
-// below; a missed path is a visible 0-rows bug, not a cross-tenant leak.
+// The app's logins have BYPASSRLS, so a user-scoped transaction must also
+// `SET LOCAL ROLE wayve_app` (no BYPASSRLS, table-by-table grants) or the policy
+// never engages. Privileged, already-authorized cross-tenant work (platform
+// aggregates, member recovery, org teardown) runs in `begin_privileged`, on the
+// privileged pool when one is configured.
 
 /// Scope an existing transaction to one user: set `app.user_id` then drop to the
 /// restricted `wayve_app` role (see infra/postgres/init.sql) so the RLS policy
@@ -61,13 +61,22 @@ pub async fn apply_rls_user(
     Ok(())
 }
 
-/// Set `app.bypass = 'on'` on an existing transaction. Only for privileged paths
-/// that have already done their own RBAC authorization.
-pub async fn apply_rls_bypass(tx: &mut Transaction<'_, Postgres>) -> Result<(), AppError> {
-    sqlx::query("SELECT set_config('app.bypass', 'on', true)")
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
+/// The privileged pool (`DATABASE_PRIV_URL`), set once at startup when
+/// configured. Its login keeps BYPASSRLS so the API login can lose it.
+static PRIV_POOL: OnceLock<PgPool> = OnceLock::new();
+
+/// Install the privileged pool. Later calls are ignored.
+pub fn init_priv_pool(pool: PgPool) {
+    let _ = PRIV_POOL.set(pool);
+}
+
+/// Begin a transaction for privileged, cross-tenant work that has already done
+/// its own RBAC authorization: on the privileged pool when one is configured,
+/// else on `pool` (dev, CI, and prod until the API login loses BYPASSRLS).
+/// Every use is a deliberate exception to the user-scoped RLS rule; keep them few
+/// and reviewed.
+pub async fn begin_privileged(pool: &PgPool) -> Result<Transaction<'static, Postgres>, AppError> {
+    Ok(PRIV_POOL.get().unwrap_or(pool).begin().await?)
 }
 
 /// Begin a transaction scoped to one user, run the closure, and commit. For
@@ -79,21 +88,6 @@ where
 {
     let mut tx = pool.begin().await?;
     apply_rls_user(&mut tx, user_id).await?;
-    let (tx, value) = f(tx).await?;
-    tx.commit().await?;
-    Ok(value)
-}
-
-/// Begin a privileged cross-tenant transaction, run the closure, and commit. Only
-/// for paths that have done their own authorization.
-#[allow(dead_code)]
-pub async fn with_rls_bypass_tx<R, F, Fut>(pool: &PgPool, f: F) -> Result<R, AppError>
-where
-    F: FnOnce(Transaction<'static, Postgres>) -> Fut,
-    Fut: Future<Output = Result<(Transaction<'static, Postgres>, R), AppError>>,
-{
-    let mut tx = pool.begin().await?;
-    apply_rls_bypass(&mut tx).await?;
     let (tx, value) = f(tx).await?;
     tx.commit().await?;
     Ok(value)

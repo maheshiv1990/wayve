@@ -84,10 +84,9 @@ pub async fn admin_list_organizations(req: HttpRequest, pool: web::Data<PgPool>)
         Err(response) => return Ok(response),
     }
 
-    // This platform-staff query SUMs storage across all orgs, so it needs the RLS
-    // bypass GUC for the RLS-enabled `notes`.
-    let mut tx = pool.begin().await?;
-    crate::db::apply_rls_bypass(&mut tx).await?;
+    // This platform-staff query SUMs storage across all orgs, including the
+    // RLS-enabled `notes`, so it runs as privileged work.
+    let mut tx = crate::db::begin_privileged(&pool).await?;
     let rows = sqlx::query(
         r#"
         SELECT
@@ -735,9 +734,8 @@ pub async fn delete_my_organization(req: HttpRequest, pool: web::Data<PgPool>) -
             .fetch_all(pool.get_ref())
             .await?;
 
-    let mut tx = pool.begin().await?;
     // This authorized teardown removes other users' RLS-enabled rows.
-    crate::db::apply_rls_bypass(&mut tx).await?;
+    let mut tx = crate::db::begin_privileged(&pool).await?;
 
     // notes.user_id has no FK, so it does not ride the cascade on `users`.
     if !invitee_ids.is_empty() {
@@ -1082,8 +1080,7 @@ pub async fn delete_my_account(req: HttpRequest, pool: web::Data<PgPool>) -> App
             .await?
             .flatten();
 
-    let mut tx = pool.begin().await?;
-    crate::db::apply_rls_bypass(&mut tx).await?;
+    let mut tx = crate::db::begin_privileged(&pool).await?;
     // notes.user_id has no FK, so it does not ride the cascade on `users`.
     sqlx::query("DELETE FROM notes WHERE user_id = $1")
         .bind(user_id)
@@ -1841,8 +1838,7 @@ pub async fn admin_delete_user(
         })));
     }
 
-    let mut tx = pool.begin().await?;
-    crate::db::apply_rls_bypass(&mut tx).await?;
+    let mut tx = crate::db::begin_privileged(&pool).await?;
 
     // notes.user_id has no FK, so it does not ride the cascade on `users`.
     sqlx::query("DELETE FROM notes WHERE user_id = $1")
