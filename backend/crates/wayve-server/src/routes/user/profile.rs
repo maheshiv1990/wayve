@@ -2,8 +2,8 @@
 //! `/users`, `/users/all`.
 
 use super::shared::{
-    PROFILE_CACHE, current_plan_for_user, display_organization_name, effective_access_for_request,
-    fallback_access, invalidate_profile_cache,
+    PROFILE_CACHE, STORAGE_CACHE, current_plan_for_user, display_organization_name,
+    effective_access_for_request, fallback_access, invalidate_profile_cache,
 };
 use crate::billing::{entitlements::effective_entitlements, resolve_owner};
 use crate::email::profile::invalidate_me_cache;
@@ -132,33 +132,20 @@ pub async fn get_profile(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult
         return Ok(HttpResponse::Ok().json(cached));
     }
 
-    // Reading the caller's own storage breakdown touches RLS-enabled `notes`, so it
-    // runs in a user-scoped transaction (`app.user_id`).
-    let mut tx = pool.begin().await?;
-    crate::db::apply_rls_user(&mut tx, user_id).await?;
     let result = sqlx::query(
         r#"
         SELECT
             u.id, u.email, u.first_name, u.last_name, u.auth_provider, u.account_type, u.organization_id, u.username, u.recovery_mode, u.avatar_path,
             (u.password IS NOT NULL) AS has_password,
-            o.name as organization_name,
-            (SELECT COUNT(*)::BIGINT FROM emails e JOIN email_accounts ea ON e.account_id = ea.id WHERE ea.user_id = u.id) as total_emails,
-            (SELECT COALESCE(SUM(octet_length(body_encrypted)), 0)::BIGINT FROM emails e JOIN email_accounts ea ON e.account_id = ea.id WHERE ea.user_id = u.id) as email_storage_bytes,
-            (SELECT COALESCE(SUM(size), 0)::BIGINT FROM drive_files f WHERE f.user_id = u.id) as drive_storage_bytes,
-            (SELECT COALESCE(SUM(octet_length(content_encrypted)), 0)::BIGINT FROM messages m WHERE m.sender_id = u.id) as chat_storage_bytes,
-            (SELECT COALESCE(SUM(octet_length(coalesce(content, ''))), 0)::BIGINT FROM notes n WHERE n.user_id = u.id) as notes_storage_bytes,
-            (SELECT COALESCE(SUM(octet_length(name) + octet_length(coalesce(description, ''))), 0)::BIGINT FROM tasks t WHERE t.user_id = u.id) as tasks_storage_bytes
+            o.name as organization_name
         FROM users u
         LEFT JOIN organizations o ON o.id = u.organization_id
         WHERE u.id = $1
         "#,
     )
     .bind(user_id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(pool.get_ref())
     .await;
-    // Read-only tx, so a failed commit is ignorable: the real error is carried in
-    // `result` and handled below.
-    tx.commit().await.ok();
 
     match result {
         Ok(Some(row)) => {
@@ -176,24 +163,13 @@ pub async fn get_profile(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult
             let account_type: String = row
                 .try_get("account_type")
                 .unwrap_or_else(|_| "personal".to_string());
-            let total_emails: i64 = row.get("total_emails");
-            let email_storage_bytes: i64 = row.get("email_storage_bytes");
-            let drive_storage_bytes: i64 = row.get("drive_storage_bytes");
-            let chat_storage_bytes: i64 = row.get("chat_storage_bytes");
-            let notes_storage_bytes: i64 = row.get("notes_storage_bytes");
-            let tasks_storage_bytes: i64 = row.get("tasks_storage_bytes");
+            let usage = read_storage_usage(pool.get_ref(), id).await?;
             let username: Option<String> = row.try_get("username").ok();
             let avatar_path: Option<String> = row.try_get("avatar_path").ok().flatten();
             let avatar_url = avatar_path.map(|_| format!("/api/users/{id}/avatar"));
             let recovery_mode: String = row
                 .try_get("recovery_mode")
                 .unwrap_or_else(|_| "full".to_string());
-            let total_used = email_storage_bytes
-                + drive_storage_bytes
-                + chat_storage_bytes
-                + notes_storage_bytes
-                + tasks_storage_bytes;
-
             let organization_id: Option<i32> = row.try_get("organization_id").ok().flatten();
             let organization_name = display_organization_name(
                 &account_type,
@@ -225,20 +201,7 @@ pub async fn get_profile(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult
                     }
                 };
 
-            // The storage limit comes from entitlements (-1 means unlimited). On a
-            // transient owner-resolution error, fall back to -1, which the client
-            // reads as unlimited, so a DB hiccup never shows a false "storage full".
-            let memory_limit_bytes = match resolve_owner(pool.get_ref(), id).await {
-                Ok(owner) => {
-                    effective_entitlements(pool.get_ref(), owner)
-                        .await
-                        .storage_limit_bytes
-                }
-                Err(e) => {
-                    warn!(target: "db", user_id = id, error = ?e, "owner resolve failed for storage limit");
-                    -1
-                }
-            };
+            let memory_limit_bytes = storage_limit_bytes(pool.get_ref(), id).await;
 
             let response = serde_json::json!({
                 "id": id,
@@ -259,11 +222,11 @@ pub async fn get_profile(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult
                 "organization_name": organization_name,
                 "current_plan": current_plan,
                 "username": username,
-                "total_emails": total_emails,
-                "email_storage_bytes": email_storage_bytes,
-                "drive_storage_bytes": drive_storage_bytes,
-                "other_storage_bytes": chat_storage_bytes + notes_storage_bytes + tasks_storage_bytes,
-                "memory_used_bytes": total_used,
+                "total_emails": usage.total_emails,
+                "email_storage_bytes": usage.email_bytes,
+                "drive_storage_bytes": usage.drive_bytes,
+                "other_storage_bytes": usage.other_bytes(),
+                "memory_used_bytes": usage.total_bytes(),
                 "memory_limit_bytes": memory_limit_bytes,
                 "recovery_mode": recovery_mode,
                 "avatar_url": avatar_url,
@@ -277,6 +240,95 @@ pub async fn get_profile(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult
         Ok(None) => Ok(HttpResponse::NotFound().finish()),
         Err(e) => Err(AppError::Db(e)),
     }
+}
+
+/// The caller's storage use, as `/api/profile` and `/api/me/storage` report it.
+pub(crate) struct StorageUsage {
+    total_emails: i64,
+    email_bytes: i64,
+    drive_bytes: i64,
+    chat_bytes: i64,
+    notes_bytes: i64,
+    tasks_bytes: i64,
+}
+
+impl StorageUsage {
+    fn other_bytes(&self) -> i64 {
+        self.chat_bytes + self.notes_bytes + self.tasks_bytes
+    }
+
+    fn total_bytes(&self) -> i64 {
+        self.email_bytes + self.drive_bytes + self.other_bytes()
+    }
+}
+
+/// Sums one user's stored bytes per feature. It reads RLS-enabled `notes`, so it
+/// runs in a user-scoped transaction (`app.user_id`).
+async fn read_storage_usage(pool: &PgPool, user_id: i32) -> Result<StorageUsage, AppError> {
+    let mut tx = pool.begin().await?;
+    crate::db::apply_rls_user(&mut tx, user_id).await?;
+    let result = sqlx::query(
+        r#"
+        SELECT
+            (SELECT COUNT(*)::BIGINT FROM emails e JOIN email_accounts ea ON e.account_id = ea.id WHERE ea.user_id = $1) as total_emails,
+            (SELECT COALESCE(SUM(octet_length(body_encrypted)), 0)::BIGINT FROM emails e JOIN email_accounts ea ON e.account_id = ea.id WHERE ea.user_id = $1) as email_storage_bytes,
+            (SELECT COALESCE(SUM(size), 0)::BIGINT FROM drive_files f WHERE f.user_id = $1) as drive_storage_bytes,
+            (SELECT COALESCE(SUM(octet_length(content_encrypted)), 0)::BIGINT FROM messages m WHERE m.sender_id = $1) as chat_storage_bytes,
+            (SELECT COALESCE(SUM(octet_length(coalesce(content, ''))), 0)::BIGINT FROM notes n WHERE n.user_id = $1) as notes_storage_bytes,
+            (SELECT COALESCE(SUM(octet_length(name) + octet_length(coalesce(description, ''))), 0)::BIGINT FROM tasks t WHERE t.user_id = $1) as tasks_storage_bytes
+        "#,
+    )
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await;
+    // Read-only tx, so a failed commit is ignorable: the real error is in `result`.
+    tx.commit().await.ok();
+    let row = result?;
+    Ok(StorageUsage {
+        total_emails: row.get("total_emails"),
+        email_bytes: row.get("email_storage_bytes"),
+        drive_bytes: row.get("drive_storage_bytes"),
+        chat_bytes: row.get("chat_storage_bytes"),
+        notes_bytes: row.get("notes_storage_bytes"),
+        tasks_bytes: row.get("tasks_storage_bytes"),
+    })
+}
+
+/// The storage limit from entitlements (-1 means unlimited). On a transient
+/// owner-resolution error it falls back to -1, which the client reads as
+/// unlimited, so a DB hiccup never shows a false "storage full".
+async fn storage_limit_bytes(pool: &PgPool, user_id: i32) -> i64 {
+    match resolve_owner(pool, user_id).await {
+        Ok(owner) => {
+            effective_entitlements(pool, owner)
+                .await
+                .storage_limit_bytes
+        }
+        Err(e) => {
+            warn!(target: "db", user_id, error = ?e, "owner resolve failed for storage limit");
+            -1
+        }
+    }
+}
+
+/// Just the storage numbers, for the storage banner and bell that run on every
+/// page. Skips the role, plan and org lookups `/api/profile` also does.
+#[get("/me/storage")]
+#[instrument(target = "http", skip(req, pool))]
+pub async fn get_my_storage(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
+    let Some(user_id) = get_user_id_from_request(&req) else {
+        return Ok(HttpResponse::Unauthorized().finish());
+    };
+    if let Some(cached) = STORAGE_CACHE.get(&user_id).await {
+        return Ok(HttpResponse::Ok().json(cached));
+    }
+    let usage = read_storage_usage(pool.get_ref(), user_id).await?;
+    let response = serde_json::json!({
+        "memory_used_bytes": usage.total_bytes(),
+        "memory_limit_bytes": storage_limit_bytes(pool.get_ref(), user_id).await,
+    });
+    STORAGE_CACHE.insert(user_id, response.clone()).await;
+    Ok(HttpResponse::Ok().json(response))
 }
 
 /// Max accepted avatar upload (2 MB). Avatars are small; this caps disk abuse.

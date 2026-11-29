@@ -537,6 +537,7 @@ pub fn routes(cfg: &mut actix_web::web::ServiceConfig) {
         .service(get_all_users)
         .service(search_users)
         .service(get_profile)
+        .service(get_my_storage)
         .service(update_profile)
         .service(upload_avatar)
         .service(get_avatar)

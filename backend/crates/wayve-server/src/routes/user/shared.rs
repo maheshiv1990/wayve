@@ -14,6 +14,10 @@ pub(super) static PROFILE_CACHE: Lazy<
     TtlCache<(i32, wayve_security::jwt::SessionMode), serde_json::Value>,
 > = Lazy::new(|| TtlCache::new(PROFILE_CACHE_MAX_CAPACITY, PROFILE_CACHE_TTL_SECS));
 
+// `/api/me/storage`, keyed by user_id (the body doesn't depend on the mode).
+pub(super) static STORAGE_CACHE: Lazy<TtlCache<i32, serde_json::Value>> =
+    Lazy::new(|| TtlCache::new(PROFILE_CACHE_MAX_CAPACITY, PROFILE_CACHE_TTL_SECS));
+
 pub async fn invalidate_profile_cache(user_id: i32) {
     PROFILE_CACHE
         .invalidate(&(user_id, wayve_security::jwt::SessionMode::Normal))
@@ -21,6 +25,8 @@ pub async fn invalidate_profile_cache(user_id: i32) {
     PROFILE_CACHE
         .invalidate(&(user_id, wayve_security::jwt::SessionMode::Admin))
         .await;
+    // A plan change moves the storage limit, so drop the storage numbers too.
+    STORAGE_CACHE.invalidate(&user_id).await;
 }
 
 /// Canonical account-type string. `account_type` is a plain TEXT column;

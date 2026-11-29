@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { getProfile } from "../api/profile";
+import { getMyStorage } from "../api/profile";
 import { useAuth } from "../auth/useAuth";
 
 // Single source of truth for the storage limit alert, shared by
@@ -40,10 +40,10 @@ export function useStorageStatus(): StorageStatus {
   const [limit, setLimit] = useState<number | null>(null);
 
   const refresh = useCallback(() => {
-    getProfile()
-      .then((p) => {
-        setUsed(p.memory_used_bytes ?? null);
-        setLimit(p.memory_limit_bytes ?? null);
+    getMyStorage()
+      .then((s) => {
+        setUsed(s.memory_used_bytes ?? null);
+        setLimit(s.memory_limit_bytes ?? null);
       })
       .catch(() => {
         // Keep previous values on a transient failure; a wrong "full" alert is
