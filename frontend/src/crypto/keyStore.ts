@@ -79,9 +79,8 @@ export async function requestPersistentStorage(): Promise<boolean> {
 }
 
 // Wipe every cached key from IndexedDB, across all userId and email slots.
-// Called on EXPLICIT logout, so the private key doesn't linger on a shared
-// device, and deliberately NOT on session expiry, which keeps the key so
-// re-login stays smooth. A wipe error must not block logout.
+// Called on logout and on session expiry, so the private key doesn't linger
+// on a shared device (CASA 6.6.1). A wipe error must not block either.
 export async function clearKeys(): Promise<void> {
   try {
     const db = await openDB();

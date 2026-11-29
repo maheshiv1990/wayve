@@ -12,6 +12,13 @@ import {
 } from "../../auth/token";
 import { parseJwt } from "../../auth/bootToken";
 import { useAuth } from "../../auth/useAuth";
+import { clearKeys } from "../../crypto/keyStore";
+
+// The real key store, with the wipe replaced by a spy so a test can see it ran.
+vi.mock("../../crypto/keyStore", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../crypto/keyStore")>()),
+  clearKeys: vi.fn(() => Promise.resolve()),
+}));
 
 // Tiny consumer that surfaces auth state for assertions.
 function AuthProbe() {
@@ -283,5 +290,70 @@ describe("AuthContext.refresh", () => {
     await waitFor(() =>
       expect(screen.getByTestId("lead").textContent).toBe("15")
     );
+  });
+});
+
+describe("AuthContext session expiry clears user storage (CASA 6.6.1)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 99, email: "alice@example.com" }),
+      } as unknown as Response)
+    );
+  });
+
+  afterEach(() => {
+    clearAuthToken();
+    vi.unstubAllGlobals();
+  });
+
+  it("removes tabs, calendars, the domain token and reminder ids", async () => {
+    renderProvider(`/home#signup=true&token=${VALID_JWT}`);
+    await waitFor(() =>
+      expect(screen.getByTestId("user-email").textContent).toBe(
+        "alice@example.com"
+      )
+    );
+    localStorage.setItem("wayve.tabs.v1", '{"tabs":[{"title":"Ticket"}]}');
+    localStorage.setItem("wayve.scheduler.calendars", '[{"name":"Mine"}]');
+    localStorage.setItem("rwayve.orgDomain.acme.test", '{"token":"abc"}');
+    localStorage.setItem("rwayve.sidebar.collapsed", "1");
+    sessionStorage.setItem("rwayve.reminderPopups.dismissed", '["m1"]');
+
+    window.dispatchEvent(new Event("rwayve:session-expired"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("user-email").textContent).toBe("anon")
+    );
+    expect(localStorage.getItem("wayve.tabs.v1")).toBeNull();
+    expect(localStorage.getItem("wayve.scheduler.calendars")).toBeNull();
+    expect(localStorage.getItem("rwayve.orgDomain.acme.test")).toBeNull();
+    expect(
+      sessionStorage.getItem("rwayve.reminderPopups.dismissed")
+    ).toBeNull();
+    // A device preference is not user data and stays.
+    expect(localStorage.getItem("rwayve.sidebar.collapsed")).toBe("1");
+  });
+
+  it("wipes the cached private keys", async () => {
+    renderProvider(`/home#signup=true&token=${VALID_JWT}`);
+    await waitFor(() =>
+      expect(screen.getByTestId("user-email").textContent).toBe(
+        "alice@example.com"
+      )
+    );
+    vi.mocked(clearKeys).mockClear();
+
+    window.dispatchEvent(new Event("rwayve:session-expired"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("user-email").textContent).toBe("anon")
+    );
+    expect(clearKeys).toHaveBeenCalledTimes(1);
   });
 });

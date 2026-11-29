@@ -91,7 +91,11 @@ where
                 info!(
                     target: "auth",
                     method = %req.method(),
-                    path = %req.path(),
+                    // Path tokens (secure-message links) are redacted, CASA 6.5.1.
+                    path = %crate::observability::root_span::redact_path(
+                        req.path(),
+                        req.match_pattern().as_deref(),
+                    ),
                     "request refused: temporary password must be changed first"
                 );
                 let response = HttpResponse::Forbidden().json(serde_json::json!({
