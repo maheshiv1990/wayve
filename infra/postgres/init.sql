@@ -3201,9 +3201,12 @@ CREATE POLICY email_thread_meta_rls ON email_thread_meta
 -- WebSocket actor + channel-management writes run as the superuser and bypass.
 -- Channel policies resolve membership through a SECURITY DEFINER helper (runs as
 -- owner, bypassing RLS) so a policy on channel_members doesn't recurse.
+-- A fixed search_path, so a role that can create objects in a schema on the
+-- caller's path can't put its own `channel_members` in front (CASA 3.1.4).
 CREATE OR REPLACE FUNCTION app_is_channel_member(cid int, uid int)
-RETURNS boolean LANGUAGE sql SECURITY DEFINER STABLE AS $$
-    SELECT EXISTS (SELECT 1 FROM channel_members WHERE channel_id = cid AND user_id = uid)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER STABLE
+SET search_path = public, pg_temp AS $$
+    SELECT EXISTS (SELECT 1 FROM public.channel_members WHERE channel_id = cid AND user_id = uid)
 $$;
 GRANT EXECUTE ON FUNCTION app_is_channel_member(int, int) TO wayve_app;
 GRANT INSERT, UPDATE, DELETE ON

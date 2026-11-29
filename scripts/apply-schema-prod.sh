@@ -35,7 +35,7 @@
 # Since `scripts/secure-db.sh apply`, prod logins need a password: it is read
 # from the root-only /etc/hadal/db/superuser.pw (with sudo) unless PGPASSWORD is
 # already set, and handed to `docker exec` through the environment. Applied DDL
-# runs as `wayve_backend`, so new tables belong to the app login.
+# runs as the schema owner (`wayve_owner`, or `wayve_backend` before the role split).
 set -euo pipefail
 
 SU_PW_FILE="${SU_PW_FILE:-/etc/hadal/db/superuser.pw}"
@@ -222,11 +222,13 @@ fi
 
 echo
 echo "==> Applying to prod ($PROD_CONTAINER:$PROD_DB) in a single transaction…"
-# New objects belong to the app login when it exists (secure-db.sh).
-APP_OWNER="$(spd "SELECT 1 FROM pg_roles WHERE rolname = 'wayve_backend'")"
+# New objects belong to the schema owner: `wayve_owner` once the roles are
+# split (secure-db.sh apply-roles), before that the app login.
+OWNER_ROLE="$(spd "SELECT rolname FROM pg_roles WHERE rolname IN ('wayve_owner', 'wayve_backend')
+                   ORDER BY rolname = 'wayve_owner' DESC LIMIT 1")"
 {
   echo "BEGIN;"
-  [ "$APP_OWNER" = 1 ] && echo "SET LOCAL ROLE wayve_backend;"
+  [ -n "$OWNER_ROLE" ] && echo "SET LOCAL ROLE $OWNER_ROLE;"
   cat "$WORK/changes.sql"
   echo "COMMIT;"
 } | docker exec -i -e PGPASSWORD "$PROD_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$PROD_USER" -d "$PROD_DB"

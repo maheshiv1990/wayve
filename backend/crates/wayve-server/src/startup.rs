@@ -1107,7 +1107,33 @@ pub async fn connect_db_and_migrate(role: RuntimeRole) -> PgPool {
     info!(max_db_connections, "Database pool size selected");
     let pool = wayve_db::pool::connect_with_retries(&db_url, max_db_connections).await;
 
-    ensure_email_schema(&pool).await;
+    // The schema checks need the schema owner's rights. In prod the app's login
+    // has none: the API container runs them on the migrate login
+    // (`DATABASE_MIGRATE_URL`, acting as `wayve_owner`), and the workers skip
+    // them (`DB_SCHEMA_CHECKS=off`). Dev and CI set neither and run them on the
+    // main pool.
+    if !config::db_schema_checks_enabled() {
+        info!(target: "startup", "schema checks skipped (DB_SCHEMA_CHECKS=off)");
+    } else if let Some(migrate_url) = config::database_migrate_url() {
+        match PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(Duration::from_secs(15))
+            .connect(&migrate_url)
+            .await
+        {
+            Ok(migrate_pool) => {
+                ensure_email_schema(&migrate_pool).await;
+                migrate_pool.close().await;
+            }
+            // Serve anyway: the schema is already in place unless this deploy
+            // added to it, and a failed check is only a warning today too.
+            Err(e) => {
+                error!(target: "startup", error = %e, "schema checks skipped: cannot connect with DATABASE_MIGRATE_URL")
+            }
+        }
+    } else {
+        ensure_email_schema(&pool).await;
+    }
 
     // Re-runs only touch rows still missing the envelope.
     match email::repo::backfill_subjects(&pool).await {

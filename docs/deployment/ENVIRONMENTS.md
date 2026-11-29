@@ -156,6 +156,9 @@ environment.
 | `PORT` | `8080` | Backend listen port |
 | `DATABASE_URL` | derived from `POSTGRES_*` | Explicit connection string (wins if set) |
 | `DATABASE_MAX_CONNECTIONS` | role-based (10 / 5) | Postgres pool size |
+| `DATABASE_MIGRATE_URL` | _(unset ⇒ `DATABASE_URL`)_ | Login for the boot-time schema checks only (prod: `wayve_migrator`, acting as the schema owner). API container only; written by `scripts/secure-db.sh apply-roles` to `backend/.env.production.api` |
+| `DB_SCHEMA_CHECKS` | `on` | `off` skips the boot-time schema checks (prod workers: their login has no schema rights) |
+| `DB_SERVER_LOG_SCHEMA_USER` | _(unset ⇒ the ingester's own login)_ | Login whose boot-time `IF NOT EXISTS` checks `db_server_logs` leaves out (prod: `wayve_migrator`) |
 | `POSTGRES_HOST` | `localhost` | DB host (`postgres_db` in docker) |
 | `REDIS_URL` | `redis://redis:6379` | Redis connection (best-effort cache) |
 | `BACKEND_URL` | _(unset)_ | Backend public origin for the OAuth redirect URI |
