@@ -443,6 +443,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         const data = await res.json();
+        // A session that signed in with a temporary password and was reloaded
+        // before changing it. The server refuses everything but that change,
+        // which happens on the sign-in page, so end the session and start over
+        // there instead of opening an app where every request fails.
+        if (data.password_change_required) {
+          await logoutRequest().catch((err: unknown) =>
+            log.warn("ending the temporary-password session failed", err)
+          );
+          if (ctrl.signal.aborted || authVersion.current > 0) return;
+          clearAuthToken();
+          setUser(null);
+          return;
+        }
         const nextUser: UserType = {
           email: data.email,
           id: data.id,

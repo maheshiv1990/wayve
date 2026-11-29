@@ -566,6 +566,14 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_salt TEXT;
 -- backend/crates/wayve-server/src/session_revocation.rs.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_valid_after TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS session_keep_jti TEXT;
+
+-- Temporary passwords (CASA 1.1.2): a password an admin set for someone else
+-- (account creation, member password reset). While password_change_required is
+-- true the account's sessions can only change the password, and the password
+-- stops working at temp_password_expires_at. Both clear when the user chooses
+-- their own. See backend/crates/wayve-server/src/temp_password.rs.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_change_required BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_password_expires_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS revoked_sessions (
     jti TEXT PRIMARY KEY,
     user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

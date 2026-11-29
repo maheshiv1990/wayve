@@ -52,6 +52,7 @@ mod slack_oauth;
 mod startup;
 mod storage;
 mod tasks;
+mod temp_password;
 mod text;
 mod tickets;
 mod user_stories;

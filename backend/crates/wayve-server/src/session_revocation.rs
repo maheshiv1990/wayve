@@ -29,17 +29,29 @@ pub fn revoke_channel(user_id: i32) -> String {
     format!("ws:revoke:{user_id}")
 }
 
-/// A user's `tokens_valid_after`, `session_keep_jti`, and whether the token's
-/// `jti` is in `revoked_sessions`.
-type RevocationState = (Option<DateTime<Utc>>, Option<String>, bool);
+/// A user's `tokens_valid_after`, `session_keep_jti`, whether the token's `jti`
+/// is in `revoked_sessions`, and `password_change_required`.
+type SessionRow = (Option<DateTime<Utc>>, Option<String>, bool, bool);
 
-/// Whether a verified token has been revoked. A missing user counts as revoked.
-/// A database error is returned for the caller to fail closed on.
-pub async fn is_revoked(pool: &PgPool, claims: &Claims) -> Result<bool, sqlx::Error> {
-    let row: Option<RevocationState> = sqlx::query_as(
+/// What the server knows about a verified session token, read in one query on
+/// every request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionState {
+    /// The token no longer signs anyone in.
+    pub revoked: bool,
+    /// The user signed in with a temporary password and must replace it before
+    /// doing anything else (`crate::temp_password`, CASA 1.1.2).
+    pub password_change_required: bool,
+}
+
+/// The state of a verified token. A missing user counts as revoked. A database
+/// error is returned for the caller to fail closed on.
+pub async fn session_state(pool: &PgPool, claims: &Claims) -> Result<SessionState, sqlx::Error> {
+    let row: Option<SessionRow> = sqlx::query_as(
         "SELECT u.tokens_valid_after,
                 u.session_keep_jti,
-                EXISTS (SELECT 1 FROM revoked_sessions r WHERE r.jti = $2)
+                EXISTS (SELECT 1 FROM revoked_sessions r WHERE r.jti = $2),
+                u.password_change_required
            FROM users u
           WHERE u.id = $1",
     )
@@ -48,14 +60,18 @@ pub async fn is_revoked(pool: &PgPool, claims: &Claims) -> Result<bool, sqlx::Er
     .fetch_optional(pool)
     .await?;
     Ok(match row {
-        None => true,
-        Some((valid_after, keep_jti, jti_revoked)) => {
-            is_revoked_by(claims, valid_after, keep_jti.as_deref(), jti_revoked)
-        }
+        None => SessionState {
+            revoked: true,
+            password_change_required: false,
+        },
+        Some((valid_after, keep_jti, jti_revoked, password_change_required)) => SessionState {
+            revoked: is_revoked_by(claims, valid_after, keep_jti.as_deref(), jti_revoked),
+            password_change_required,
+        },
     })
 }
 
-/// The decision behind [`is_revoked`], given the user's revocation state.
+/// The revocation decision behind [`session_state`], given the user's revocation state.
 ///
 /// `valid_after` is stored truncated to the second and `iat` is in seconds, so a
 /// token issued in the same second as a revoke-all survives it. That keeps a

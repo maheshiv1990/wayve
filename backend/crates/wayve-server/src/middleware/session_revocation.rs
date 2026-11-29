@@ -1,4 +1,5 @@
-//! Marks requests whose session JWT has been revoked.
+//! Marks requests whose session JWT has been revoked, and holds a session that
+//! signed in with a temporary password to changing that password.
 //!
 //! A JWT verifies on its signature and expiry alone, so without this a logged
 //! out, password-changed or deprovisioned session keeps working until `exp`.
@@ -9,18 +10,27 @@
 //! `RevokedQueryToken` marker, and `get_user_id_from_request` /
 //! `user_id_from_query_token` then return `None`: the request is signed out.
 //!
-//! It only marks, never rejects, so public routes (login, register) still work
-//! for a browser holding a revoked cookie. It runs on API-key requests too: an
+//! Revocation only marks, never rejects, so public routes (login, register)
+//! still work for a browser holding a revoked cookie. It runs on API-key
+//! requests too: an
 //! `X-API-KEY` value `ApiKeyMiddleware` can't read is treated as absent there,
 //! so skipping on the header alone would let a revoked token through. A valid
 //! key's principal still wins in `get_user_id_from_request`.
 //!
+//! The same lookup says whether the token's user must still replace a
+//! temporary password (`crate::temp_password`, CASA 1.1.2). Such a session is
+//! refused here with a 403 on every request outside
+//! `temp_password::allowed_while_change_required`, whichever handler it was
+//! going to: the rule can't be missed by a new endpoint.
+//!
 //! Fails closed: if the check can't run (no pool, database error) the token is
 //! treated as revoked.
 
-use crate::session_revocation;
+use crate::session_revocation::{self, SessionState};
+use crate::temp_password;
 use actix_web::{
-    Error, HttpMessage,
+    Error, HttpMessage, HttpResponse,
+    body::EitherBody,
     dev::{Service, ServiceRequest, ServiceResponse, Transform},
     web,
 };
@@ -41,7 +51,7 @@ where
     S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error> + 'static,
     B: 'static,
 {
-    type Response = ServiceResponse<B>;
+    type Response = ServiceResponse<EitherBody<B>>;
     type Error = Error;
     type Transform = SessionRevocationService<S>;
     type InitError = ();
@@ -63,7 +73,7 @@ where
     S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error> + 'static,
     B: 'static,
 {
-    type Response = ServiceResponse<B>;
+    type Response = ServiceResponse<EitherBody<B>>;
     type Error = Error;
     type Future = LocalBoxFuture<'static, Result<Self::Response, Self::Error>>;
 
@@ -74,8 +84,23 @@ where
     fn call(&self, mut req: ServiceRequest) -> Self::Future {
         let srv = self.service.clone();
         Box::pin(async move {
-            mark_revoked_tokens(&mut req).await;
-            srv.call(req).await
+            let change_required = mark_revoked_tokens(&mut req).await;
+            if change_required
+                && !temp_password::allowed_while_change_required(req.method().as_str(), req.path())
+            {
+                info!(
+                    target: "auth",
+                    method = %req.method(),
+                    path = %req.path(),
+                    "request refused: temporary password must be changed first"
+                );
+                let response = HttpResponse::Forbidden().json(serde_json::json!({
+                    "error": temp_password::CHANGE_REQUIRED,
+                    "message": "Change your temporary password before doing anything else.",
+                }));
+                return Ok(req.into_response(response.map_into_right_body()));
+            }
+            srv.call(req).await.map(ServiceResponse::map_into_left_body)
         })
     }
 }
@@ -87,7 +112,9 @@ struct WsTokenQuery {
     token: Option<String>,
 }
 
-async fn mark_revoked_tokens(req: &mut ServiceRequest) {
+/// Marks revoked tokens on the request. Returns whether a live (not revoked)
+/// token on it belongs to a user who must still change a temporary password.
+async fn mark_revoked_tokens(req: &mut ServiceRequest) -> bool {
     let primary = token_from_request(req.request());
     // Checked on every path, not only `/ws/`: the router matches the decoded
     // path, so `/%77s/chat` reaches the chat socket while `req.path()` doesn't
@@ -100,41 +127,62 @@ async fn mark_revoked_tokens(req: &mut ServiceRequest) {
         .and_then(|query| query.into_inner().token)
         .filter(|token| !token.trim().is_empty());
     if primary.is_none() && query.is_none() {
-        return;
+        return false;
     }
 
     let pool = req
         .app_data::<web::Data<PgPool>>()
         .map(|data| data.get_ref().clone());
 
-    if let Some(token) = primary
-        && revoked(pool.as_ref(), &token).await
-    {
-        req.extensions_mut().insert(RevokedToken);
+    let mut change_required = false;
+    if let Some(token) = primary {
+        let state = session_state(pool.as_ref(), &token).await;
+        if state.revoked {
+            req.extensions_mut().insert(RevokedToken);
+        } else {
+            change_required |= state.password_change_required;
+        }
     }
-    if let Some(token) = query
-        && revoked(pool.as_ref(), &token).await
-    {
-        req.extensions_mut().insert(RevokedQueryToken);
+    if let Some(token) = query {
+        let state = session_state(pool.as_ref(), &token).await;
+        if state.revoked {
+            req.extensions_mut().insert(RevokedQueryToken);
+        } else {
+            change_required |= state.password_change_required;
+        }
     }
+    change_required
 }
 
-async fn revoked(pool: Option<&PgPool>, token: &str) -> bool {
+/// A token that authenticates nobody: not a session, or not to be restricted.
+const NO_SESSION: SessionState = SessionState {
+    revoked: false,
+    password_change_required: false,
+};
+
+/// Fail closed: the token is treated as revoked.
+const REVOKED: SessionState = SessionState {
+    revoked: true,
+    password_change_required: false,
+};
+
+async fn session_state(pool: Option<&PgPool>, token: &str) -> SessionState {
     // A token that doesn't verify is not a session at all; the handler rejects
     // it on its own.
     let Ok(claims) = verify_jwt(token) else {
-        return false;
+        return NO_SESSION;
     };
     let Some(pool) = pool else {
         error!(target: "auth", "session revocation: no database pool; treating token as revoked");
-        return true;
+        return REVOKED;
     };
-    match session_revocation::is_revoked(pool, &claims).await {
-        Ok(true) => {
-            info!(target: "auth", user_id = claims.sub, "revoked session token presented");
-            true
+    match session_revocation::session_state(pool, &claims).await {
+        Ok(state) => {
+            if state.revoked {
+                info!(target: "auth", user_id = claims.sub, "revoked session token presented");
+            }
+            state
         }
-        Ok(false) => false,
         Err(e) => {
             error!(
                 target: "auth",
@@ -142,7 +190,7 @@ async fn revoked(pool: Option<&PgPool>, token: &str) -> bool {
                 error = %e,
                 "session revocation check failed; treating token as revoked"
             );
-            true
+            REVOKED
         }
     }
 }

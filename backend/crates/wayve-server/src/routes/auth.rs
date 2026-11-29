@@ -371,11 +371,38 @@ pub(crate) async fn login(
 
     // Local password accounts must confirm their email before the first login.
     // OAuth, SCIM, and pre-existing accounts default to `email_verified = true`.
-    let (auth_provider, email_verified): (String, bool) =
-        sqlx::query_as("SELECT auth_provider, email_verified FROM users WHERE id = $1")
-            .bind(user.id)
-            .fetch_one(pool.get_ref())
-            .await?;
+    let (auth_provider, email_verified, password_change_required, temp_password_expires_at): (
+        String,
+        bool,
+        bool,
+        Option<chrono::DateTime<chrono::Utc>>,
+    ) = sqlx::query_as(
+        "SELECT auth_provider, email_verified, password_change_required, \
+                temp_password_expires_at \
+         FROM users WHERE id = $1",
+    )
+    .bind(user.id)
+    .fetch_one(pool.get_ref())
+    .await?;
+
+    // A temporary password an admin set stops working after its expiry (CASA
+    // 1.1.2). Only someone who typed the right password gets here, so saying
+    // why tells an outsider nothing.
+    if crate::temp_password::is_expired(password_change_required, temp_password_expires_at) {
+        warn!(target: "auth", user_id = user.id, "login blocked: temporary password expired");
+        crate::audit::record_login_failure(
+            pool.get_ref(),
+            &req,
+            &data.email,
+            "temporary_password_expired",
+            Some(user.id),
+        )
+        .await;
+        return Ok(HttpResponse::Forbidden().json(serde_json::json!({
+            "error": crate::temp_password::EXPIRED,
+            "message": crate::temp_password::EXPIRED_MESSAGE,
+        })));
+    }
     if auth_provider == "local" && !email_verified {
         warn!(target: "auth", email = %data.email, "login blocked: email not verified");
         crate::audit::record_login_failure(
@@ -446,6 +473,7 @@ pub(crate) async fn login(
             token,
             account_type: user.account_type,
             login_wrap,
+            password_change_required,
         }))
 }
 
@@ -757,6 +785,8 @@ pub async fn reset_password(
     let mut tx = pool.begin().await?;
 
     set_user_credential(&mut *tx, user_id, &cred).await?;
+    // The user chose this password, so a temporary one is no longer pending.
+    crate::temp_password::clear(&mut *tx, user_id).await?;
 
     sqlx::query("UPDATE password_reset_tokens SET used_at = NOW() WHERE token = $1")
         .bind(&data.token)
@@ -935,6 +965,8 @@ pub async fn recover_with_mnemonic(
     let cred = store_credential(data.new_credential.as_ref(), data.new_password.as_deref()).await?;
     let mut tx = pool.get_ref().begin().await?;
     set_user_credential(&mut *tx, user_id, &cred).await?;
+    // The user chose this password, so a temporary one is no longer pending.
+    crate::temp_password::clear(&mut *tx, user_id).await?;
     // Same as an emailed reset: the old password's sessions all end.
     session_revocation::revoke_all_sessions(&mut *tx, user_id, None).await?;
     tx.commit().await?;

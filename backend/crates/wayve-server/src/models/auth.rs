@@ -51,6 +51,10 @@ pub struct LoginResponse {
     /// users, who use the client keypair and mnemonic recovery path instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login_wrap: Option<MemberLoginWrap>,
+    /// The password is a temporary one an admin set: this session can only
+    /// change it (`crate::temp_password`). Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub password_change_required: bool,
 }
 
 #[derive(Serialize)]

@@ -1,7 +1,7 @@
 import { logger } from "../utils/logger";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { login, logout } from "../api/Auth";
+import { changePassword, login, logout } from "../api/Auth";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { homePathForUser } from "../auth/accountHome";
@@ -10,7 +10,11 @@ import { ssoStartUrl } from "../api/sso";
 import PublicHeader from "../components/PublicHeader";
 import { desktopSavedLogin, isDesktopApp } from "../utils/desktop";
 import { parseJwt } from "./bootToken";
-import { unwrapAndCacheMemberKeys } from "../orgKeys/memberLogin";
+import {
+  buildLoginWrapForPassword,
+  unwrapAndCacheMemberKeys,
+} from "../orgKeys/memberLogin";
+import { PASSWORD_LENGTH_MESSAGE, passwordTooShort } from "./passwordPolicy";
 import { AuthDowngradeError } from "./authKey";
 import { HEADER_NAME } from "../config/brand";
 import "./login.css";
@@ -74,6 +78,18 @@ export default function Login() {
   });
   const navigate = useNavigate();
   const { login: authLogin } = useAuth();
+  // Set after signing in with a temporary password (one an admin set). The
+  // server holds that session to changing the password, so the app isn't
+  // entered until the form below has replaced it.
+  const [mustChange, setMustChange] = useState<{
+    token: string;
+    accountType: string;
+    // The address the account's keys are cached under on this device.
+    keyEmail: string;
+  } | null>(null);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [changing, setChanging] = useState(false);
 
   // Desktop app only: "Remember password on this Mac". The shell keeps one
   // login, encrypted with a Keychain key, and it is filled in here next time.
@@ -149,6 +165,16 @@ export default function Login() {
         return;
       }
 
+      // A temporary password past its expiry: say so, since a retry won't help.
+      if (data && data.error === "temporary_password_expired") {
+        setError(
+          typeof data.message === "string"
+            ? data.message
+            : "This temporary password has expired. Ask your administrator for a new one."
+        );
+        return;
+      }
+
       if (!data || !data.token) {
         throw new Error("No token returned");
       }
@@ -182,6 +208,16 @@ export default function Login() {
         }
       }
 
+      // A temporary password only opens the "choose a new password" step.
+      if (data.password_change_required) {
+        setMustChange({
+          token: data.token,
+          accountType: data.account_type ?? "personal",
+          keyEmail: data.email ?? email,
+        });
+        return;
+      }
+
       rememberLogin(email, password);
 
       // The password is forwarded only so AuthContext can derive the PBKDF2
@@ -200,6 +236,65 @@ export default function Login() {
       logger.warn("Login failed. Check your credentials.");
       setError("Login failed. Check your credentials.");
     }
+  };
+
+  // Replaces the temporary password, then enters the app the way a normal
+  // sign-in does, with the new password.
+  const handleForcedChange = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!mustChange) return;
+    setError("");
+    if (newPassword !== confirmPassword) {
+      setError("New passwords do not match");
+      return;
+    }
+    if (passwordTooShort(newPassword)) {
+      setError(PASSWORD_LENGTH_MESSAGE);
+      return;
+    }
+    if (newPassword === password) {
+      setError("Choose a password different from the temporary one.");
+      return;
+    }
+    setChanging(true);
+    try {
+      // An org member's key is wrapped under the password; re-wrap the copy
+      // sign-in just cached, or the next sign-in couldn't unlock it.
+      const newLoginWrap = await buildLoginWrapForPassword(
+        parseJwt(mustChange.token)?.sub,
+        mustChange.keyEmail,
+        newPassword
+      );
+      await changePassword(email, password, newPassword, newLoginWrap);
+      const { token, accountType } = mustChange;
+      rememberLogin(email, newPassword);
+      setMustChange(null);
+      setNewPassword("");
+      setConfirmPassword("");
+      authLogin(token, accountType, false, newPassword);
+      void navigate(homePathForUser({ account_type: accountType }));
+    } catch (err) {
+      logger.warn("changing the temporary password failed");
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Couldn't change the password. Try again."
+      );
+    } finally {
+      setChanging(false);
+    }
+  };
+
+  // Backing out ends the restricted session, so nothing is left signed in.
+  const cancelForcedChange = () => {
+    logout().catch((err: unknown) =>
+      logger.warn("logout after cancelled password change failed", err)
+    );
+    setMustChange(null);
+    setNewPassword("");
+    setConfirmPassword("");
+    setPassword("");
+    setError("");
   };
 
   const handleGoogle = () => {
@@ -262,7 +357,50 @@ export default function Login() {
           shell has no marketing chrome, so hide it there. */}
       {!isDesktopApp() && <PublicHeader showActions={false} />}
       <div className="login-page-body">
-        {ssoMode ? (
+        {mustChange ? (
+          <form className="login-card" onSubmit={handleForcedChange}>
+            <h2>Choose a new password</h2>
+            <p className="subtitle">
+              You signed in with a temporary password. Choose your own to
+              continue.
+            </p>
+
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="New password"
+              autoComplete="new-password"
+              autoFocus
+              required
+            />
+
+            <input
+              type="password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Confirm new password"
+              autoComplete="new-password"
+              required
+            />
+
+            <button type="submit" disabled={changing}>
+              {changing ? "Saving…" : "Save and continue"}
+            </button>
+
+            {error && <p className="error">{error}</p>}
+
+            <p className="switch-auth">
+              <button
+                type="button"
+                className="link-button"
+                onClick={cancelForcedChange}
+              >
+                ← Back to sign-in
+              </button>
+            </p>
+          </form>
+        ) : ssoMode ? (
           <form className="login-card" onSubmit={handleSsoSubmit}>
             <h2>Sign in with SSO</h2>
             <p className="subtitle">
