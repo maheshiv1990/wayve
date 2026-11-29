@@ -1,3 +1,5 @@
+import SwiftUI
+import WebKit
 import XCTest
 @testable import Fluxze
 
@@ -256,5 +258,103 @@ final class EmailTests: XCTestCase {
         XCTAssertTrue(EmailText.isHTML("<div>Hi</div>"))
         XCTAssertTrue(EmailText.isHTML("<P class=x>Hi"))
         XCTAssertFalse(EmailText.isHTML("a < b and c > d"))
+    }
+
+    // MARK: Email content policy
+
+    private func url(_ text: String) -> URL {
+        URL(string: text) ?? URL(fileURLWithPath: "/")
+    }
+
+    func testEmailViewLoadsOnlyTheEmailItself() {
+        // The app loads the email as about:blank.
+        XCTAssertEqual(EmailContentPolicy.decide(.other, url: url("about:blank")), .load)
+        XCTAssertEqual(EmailContentPolicy.decide(.reload, url: url("about:blank")), .load)
+        // A meta refresh, a form or a frame would put another page (a fake
+        // sign-in) inside the app.
+        let page = url("https://evil.example/login")
+        XCTAssertEqual(EmailContentPolicy.decide(.other, url: page), .block)
+        XCTAssertEqual(EmailContentPolicy.decide(.formSubmitted, url: page), .block)
+        XCTAssertEqual(EmailContentPolicy.decide(.formResubmitted, url: page), .block)
+        XCTAssertEqual(EmailContentPolicy.decide(.backForward, url: page), .block)
+        XCTAssertEqual(EmailContentPolicy.decide(.other, url: url("http://evil.example")), .block)
+    }
+
+    func testTappedEmailLinks() {
+        for link in ["https://example.com/a", "HTTPS://example.com", "http://example.com", "mailto:ana@example.com"] {
+            XCTAssertEqual(EmailContentPolicy.decide(.linkActivated, url: url(link)), .open(url(link)), link)
+        }
+        // Another app opens only after the reader sees the address.
+        for link in ["tel:+15550100", "sms:+15550100", "facetime:ana@example.com", "zoommtg://zoom.us/join"] {
+            XCTAssertEqual(EmailContentPolicy.decide(.linkActivated, url: url(link)), .confirm(url(link)), link)
+        }
+        for link in ["javascript:alert(1)", "data:text/html,hi", "file:///etc/hosts", "about:blank#top"] {
+            XCTAssertEqual(EmailContentPolicy.decide(.linkActivated, url: url(link)), .block, link)
+        }
+        XCTAssertEqual(EmailContentPolicy.decide(.linkActivated, url: nil), .block)
+    }
+
+    func testEmailPageCarriesTheContentPolicyFirst() throws {
+        let page = HTMLView.document(#"<img src="https://t.example/open.gif">"#)
+        let policy = try XCTUnwrap(page.range(of: "Content-Security-Policy"))
+        let email = try XCTUnwrap(page.range(of: "t.example"))
+        XCTAssertLessThan(policy.lowerBound, email.lowerBound)
+
+        let locked = EmailContentPolicy.csp(allowRemote: false)
+        XCTAssertTrue(page.contains(locked))
+        XCTAssertTrue(locked.hasPrefix("default-src 'none';"))
+        XCTAssertTrue(locked.contains("form-action 'none'"))
+        XCTAssertTrue(locked.contains("base-uri 'none'"))
+        XCTAssertFalse(locked.contains("https:"))
+
+        let open = EmailContentPolicy.csp(allowRemote: true)
+        XCTAssertTrue(open.contains("img-src data: https:"))
+        XCTAssertFalse(open.contains("script"))
+        XCTAssertFalse(open.contains("http:"))
+        XCTAssertTrue(HTMLView.document("", allowRemote: true).contains(open))
+    }
+
+    /// In a real web view: an email that redirects itself (no script needed)
+    /// stays the email, and the app's fit script still measures it.
+    func testEmailWebViewStaysOnTheEmailAndStillFits() async throws {
+        var height: CGFloat = 0
+        var pending: URL?
+        let coordinator = HTMLView.Coordinator(
+            height: Binding(get: { height }, set: { height = $0 }),
+            pendingLink: Binding(get: { pending }, set: { pending = $0 }))
+        let view = EmailWebViews.take()
+        view.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+        view.navigationDelegate = coordinator
+
+        let html = #"<meta http-equiv="refresh" content="0;url=https://example.com/">"#
+            + #"<form action="https://example.com/steal" method="post"><input name="p"></form>"#
+            + #"<p style="height:900px">Hello</p>"#
+        view.loadHTMLString(HTMLView.document(html), baseURL: nil)
+        try await Task.sleep(for: .seconds(3))
+
+        XCTAssertEqual(view.url?.scheme, "about", "the email was replaced by \(view.url?.absoluteString ?? "nil")")
+        let text: Any? = try await view.callAsyncJavaScript(
+            "return document.body.innerText", arguments: [:], in: nil, contentWorld: .defaultClient)
+        XCTAssertEqual((text as? String)?.contains("Hello"), true)
+        XCTAssertGreaterThan(height, 800, "the fit script didn't measure the email")
+        XCTAssertNil(pending)
+        EmailWebViews.giveBack(view)
+    }
+
+    func testRemoteContentDetection() {
+        let remote = [
+            #"<img src="https://t.example/p.gif">"#,
+            "<IMG SRC=//cdn.example/x.png>",
+            #"<div style="background:url('https://x.example/bg.png')">"#,
+            #"<td background="http://x.example/bg.png">"#,
+            #"<link rel="stylesheet" href="https://x.example/a.css">"#,
+        ]
+        for html in remote { XCTAssertTrue(EmailContentPolicy.hasRemoteContent(html), html) }
+        let local = [
+            #"<a href="https://example.com">a link</a>"#,
+            #"<img src="data:image/png;base64,AAAA">"#,
+            "<p>See https://example.com</p>",
+        ]
+        for html in local { XCTAssertFalse(EmailContentPolicy.hasRemoteContent(html), html) }
     }
 }
