@@ -112,6 +112,7 @@ mod slack_test;
 mod slack_webhook_test;
 mod storage_s3_test;
 mod story_attachments_test;
+mod table_grants_test;
 mod task_statuses_test;
 mod task_suggest_test;
 mod tenant_boundary_test;

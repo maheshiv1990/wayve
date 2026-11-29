@@ -689,6 +689,14 @@ REQUIRED_CONTROLS = [
      lambda t: _need(fn_body(t, "build_cors"), "build_cors", [r"\.allowed_origin\("],
                      [r"Cors::permissive", r"allow_any_origin", r"allowed_origin_fn", r"send_wildcard"])),
     ("rls-restricted-role", ["3.1.4"], f"{SRV}/db.rs", lambda t: _need(t, "db.rs", [r"SET LOCAL ROLE wayve_app"])),
+    # The RLS role is granted table by table: never every table, and never
+    # future tables by default (they could be credential tables).
+    ("rls-role-least-privilege", ["3.1.4", "5.1.8"], "infra/postgres/init.sql",
+     lambda t: _need(t, "init.sql",
+                     [r"REVOKE ALL ON ALL TABLES IN SCHEMA public FROM wayve_app",
+                      r"ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM wayve_app"],
+                     [r"GRANT\s[^;]*\bON\s+ALL\s+TABLES\s+IN\s+SCHEMA\s+public\s+TO\s+wayve_app",
+                      r"DEFAULT\s+PRIVILEGES[^;]*\bGRANT\b[^;]*\bTO\s+wayve_app"])),
     ("aes-256-gcm-hkdf", ["4.1.3", "4.1.4"], f"{SEC}/encryption.rs",
      lambda t: _need(t, "encryption.rs", [r"\bAes256Gcm\b", r"Hkdf::<Sha512>"])),
     ("prod-cookie-secure-env", ["2.3.1"], "backend/.env.production.example",

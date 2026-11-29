@@ -118,8 +118,7 @@ pub async fn get_email_body(
         let row = sqlx::query(
             r#"
         SELECT e.id, e.gmail_id, e.source, e.account_id,
-               e.body_encrypted, e.body_iv, e.attachments_checked,
-               a.refresh_token_iv, a.refresh_token_encrypted
+               e.body_encrypted, e.body_iv, e.attachments_checked
         FROM emails e
         LEFT JOIN email_accounts a ON e.account_id = a.id
         LEFT JOIN shared_inbox_members m
@@ -210,7 +209,16 @@ pub async fn get_email_body(
 
     let gmail_id: Option<String> = row.get("gmail_id");
     let account_id: i32 = row.get("account_id");
-    let refresh_token = open_refresh_token(&row);
+    // The token is read outside the user-scoped transaction: `wayve_app` has no
+    // access to token columns (CASA 3.1.4). The query above already proved the
+    // caller may read this account's mail.
+    let token_row = sqlx::query(
+        "SELECT refresh_token_iv, refresh_token_encrypted FROM email_accounts WHERE id = $1",
+    )
+    .bind(account_id)
+    .fetch_optional(pool.get_ref())
+    .await?;
+    let refresh_token = token_row.as_ref().and_then(open_refresh_token);
 
     let gmail_id = match gmail_id.filter(|value| !value.trim().is_empty()) {
         Some(value) => value,

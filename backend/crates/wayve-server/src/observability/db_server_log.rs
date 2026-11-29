@@ -496,7 +496,8 @@ async fn insert_batch(
 }
 
 async fn prune(pool: &PgPool, retention_days: i32) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM db_server_logs WHERE logged_at < NOW() - make_interval(days => $1)")
+    // Through the owner-run `app_prune_log` (append-only grants; keeps >= 30 days).
+    sqlx::query("SELECT app_prune_log('db_server_logs', $1)")
         .bind(retention_days)
         .execute(pool)
         .await?;
