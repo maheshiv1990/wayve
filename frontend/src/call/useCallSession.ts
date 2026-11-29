@@ -71,7 +71,7 @@ export interface CallSession {
   localVideoRef: React.RefObject<HTMLVideoElement>;
 }
 
-// ICE servers are fetched per call from `/api/turn/credentials`; the backend proxies
+// ICE servers are fetched per call from `/api/call/credentials`; the backend proxies
 // Cloudflare so the long-lived API token never reaches the browser. If that endpoint
 // is unreachable, getIceServers falls back to STUN only.
 
