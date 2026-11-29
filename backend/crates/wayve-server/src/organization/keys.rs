@@ -602,6 +602,9 @@ pub async fn reset_member_password(
 
     let mut tx = pool.get_ref().begin().await?;
     set_user_credential(&mut *tx, target_user_id, &cred).await?;
+    // The admin knows this password: it expires, and the member must replace it
+    // at their next sign-in (CASA 1.1.2).
+    let expires_at = crate::temp_password::mark(&mut *tx, target_user_id).await?;
     sqlx::query(
         "INSERT INTO member_login_wrapped_keys (user_id, iv, ct, salt, iterations)
          VALUES ($1, $2, $3, $4, $5)
@@ -626,6 +629,7 @@ pub async fn reset_member_password(
 
     // Force the target's cached login state to re-resolve on their next request.
     wayve_security::rbac::invalidate_role_context(target_user_id).await;
+    crate::email::profile::invalidate_me_cache(target_user_id).await;
 
     if let Err(e) = write_audit_row(
         pool.get_ref(),
@@ -649,7 +653,10 @@ pub async fn reset_member_password(
         "org admin reset member password"
     );
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": "ok",
+        "password_expires_at": expires_at,
+    })))
 }
 
 /// Returns a member's notes as the same encrypted envelopes their own

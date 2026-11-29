@@ -1569,13 +1569,17 @@ pub async fn admin_create_user(
     };
 
     let hashed = hash_password(&plaintext_password).await?;
+    // Generated or typed by the admin, the admin knows this password: it
+    // expires, and the new user must replace it at first sign-in (CASA 1.1.2).
+    let password_expires_at = crate::temp_password::expiry_from_now();
 
     // `email_verified` is true because the code proved the address reachable, so
     // the new user can log in without tripping the unverified-login gate.
     let result = sqlx::query(
         r#"
-        INSERT INTO users (username, email, password, auth_provider, account_type, email_verified)
-        VALUES ($1, $2, $3, 'local', $4, true)
+        INSERT INTO users (username, email, password, auth_provider, account_type, email_verified,
+                           password_change_required, temp_password_expires_at)
+        VALUES ($1, $2, $3, 'local', $4, true, true, $5)
         RETURNING id, username, email, account_type, organization_id
         "#,
     )
@@ -1583,6 +1587,7 @@ pub async fn admin_create_user(
     .bind(&email)
     .bind(&hashed)
     .bind(account_type)
+    .bind(password_expires_at)
     .fetch_one(pool.get_ref())
     .await;
 
@@ -1699,6 +1704,7 @@ pub async fn admin_create_user(
                 "account_type": account_type,
                 "organization_id": organization_id,
                 "role": role,
+                "password_expires_at": password_expires_at,
             });
             if generated {
                 body["temp_password"] = serde_json::Value::String(plaintext_password);
@@ -1766,7 +1772,8 @@ fn new_account_role(
 
 fn generate_temp_password() -> String {
     use rand::{Rng, distributions::Alphanumeric};
-    rand::thread_rng()
+    // The operating system's generator, as CASA 1.1.2 asks of initial passwords.
+    rand::rngs::OsRng
         .sample_iter(&Alphanumeric)
         .take(16)
         .map(char::from)

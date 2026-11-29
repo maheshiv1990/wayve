@@ -14,3 +14,7 @@ export const PASSWORD_LENGTH_MESSAGE = `Password must be at least ${MIN_PASSWORD
 export function passwordTooShort(password: string): boolean {
   return [...password].length < MIN_PASSWORD_LENGTH;
 }
+
+// How long a password an admin set for someone else keeps working. Display
+// only: the backend enforces it (TEMP_PASSWORD_TTL_HOURS in temp_password.rs).
+export const TEMP_PASSWORD_VALID_HOURS = 72;

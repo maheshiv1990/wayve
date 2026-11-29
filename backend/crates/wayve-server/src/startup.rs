@@ -458,6 +458,12 @@ pub async fn ensure_email_schema(pool: &PgPool) {
          ON revoked_sessions (expires_at)",
         "CREATE INDEX IF NOT EXISTS idx_revoked_sessions_user \
          ON revoked_sessions (user_id)",
+        // Temporary passwords (see init.sql, `temp_password.rs`). The same
+        // per-request session check selects `password_change_required`, so the
+        // column must exist before the new binary serves a request.
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS password_change_required \
+         BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_password_expires_at TIMESTAMPTZ",
         // Sprint length for the user-stories burnup. /api/me selects this via the
         // org join, so an existing deployment on the new binary needs the column
         // or every org member's /api/me 500s — same logout-on-refresh failure as

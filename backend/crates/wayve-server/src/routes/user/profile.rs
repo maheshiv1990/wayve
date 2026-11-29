@@ -513,20 +513,37 @@ pub async fn change_password(
         return Ok(HttpResponse::BadRequest().json(serde_json::json!({ "message": e.to_string() })));
     }
 
-    let row = sqlx::query("SELECT password, auth_provider, auth_scheme FROM users WHERE id = $1")
-        .bind(user_id)
-        .fetch_optional(pool.get_ref())
-        .await;
+    let row = sqlx::query(
+        "SELECT password, auth_provider, auth_scheme, password_change_required, \
+                temp_password_expires_at \
+         FROM users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(pool.get_ref())
+    .await;
 
-    let (stored, auth_provider, scheme): (Option<String>, String, i16) = match row {
-        Ok(Some(r)) => (
-            r.try_get("password").ok().flatten(),
-            r.try_get("auth_provider")
-                .unwrap_or_else(|_| "local".to_string()),
-            r.try_get("auth_scheme").unwrap_or(1),
-        ),
-        _ => return Ok(HttpResponse::Unauthorized().finish()),
+    let Ok(Some(row)) = row else {
+        return Ok(HttpResponse::Unauthorized().finish());
     };
+    let stored: Option<String> = row.try_get("password").ok().flatten();
+    let auth_provider: String = row
+        .try_get("auth_provider")
+        .unwrap_or_else(|_| "local".to_string());
+    let scheme: i16 = row.try_get("auth_scheme").unwrap_or(1);
+    // A read failure counts as "still required", so the expiry can't be skipped.
+    let was_temporary: bool = row.try_get("password_change_required").unwrap_or(true);
+    let temp_expires_at: Option<chrono::DateTime<chrono::Utc>> =
+        row.try_get("temp_password_expires_at").ok().flatten();
+
+    // A session opened just before the temporary password expired can't trade
+    // it for a real one afterwards (CASA 1.1.2).
+    if crate::temp_password::is_expired(was_temporary, temp_expires_at) {
+        warn!(target: "auth", user_id, "change-password rejected: temporary password expired");
+        return Ok(HttpResponse::Forbidden().json(serde_json::json!({
+            "error": crate::temp_password::EXPIRED,
+            "message": crate::temp_password::EXPIRED_MESSAGE,
+        })));
+    }
 
     let had_password = stored.is_some();
     if let Some(stored) = stored {
@@ -576,6 +593,8 @@ pub async fn change_password(
 
     let mut tx = pool.get_ref().begin().await?;
     set_user_credential(&mut *tx, user_id, &cred).await?;
+    // The user chose this password: the session is no longer held to changing it.
+    crate::temp_password::clear(&mut *tx, user_id).await?;
     crate::session_revocation::revoke_all_sessions(&mut *tx, user_id, current_jti.as_deref())
         .await?;
     if let Some(wrap) = &data.new_login_wrap {

@@ -413,6 +413,69 @@ mod tests {
         cleanup(&pool, &[owner_id, admin_id], &[org_id]).await;
     }
 
+    /// CASA 1.1.2: a password an admin sets for a member is temporary. It gets
+    /// an expiry and the member must replace it at their next sign-in.
+    #[actix_web::test]
+    #[serial_test::serial]
+    async fn reset_member_password_makes_it_temporary() {
+        let pool = test_pool().await;
+        let org_id = insert_org(&pool, &format!("OrgKeyResetTemp-{}", random_email())).await;
+        let owner_email = random_email();
+        let owner_id = insert_local_user(&pool, &owner_email, "pw").await;
+        place_in_org(&pool, owner_id, org_id, "owner").await;
+        seed_org_keys(&pool, org_id, owner_id).await;
+        let member_id = insert_local_user(&pool, &random_email(), "pw").await;
+        place_in_org(&pool, member_id, org_id, "member").await;
+        let token = jwt_for(owner_id, &owner_email);
+
+        let app = actix_test::init_service(
+            App::new()
+                .app_data(web::Data::new(pool.clone()))
+                .service(web::scope("/api").service(reset_member_password)),
+        )
+        .await;
+
+        let req = actix_test::TestRequest::post()
+            .uri(&format!(
+                "/api/organizations/{}/members/{}/reset-password",
+                org_id, member_id
+            ))
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .set_json(serde_json::json!({
+                "new_password": "admin-chosen-pass-1",
+                "new_login_wrap": {
+                    "iv": "AA", "ct": "BB", "salt": "CC", "iterations": 600_000
+                }
+            }))
+            .to_request();
+        let res = actix_test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: serde_json::Value = actix_test::read_body_json(res).await;
+        assert!(body["password_expires_at"].is_string());
+
+        let (required, expires_later): (bool, Option<bool>) = sqlx::query_as(
+            "SELECT password_change_required, temp_password_expires_at > NOW()
+               FROM users WHERE id = $1",
+        )
+        .bind(member_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|e| panic!("read member flags: {e}"));
+        assert!(required, "the member must change the admin-set password");
+        assert_eq!(expires_later, Some(true), "and it has an expiry");
+
+        // The admin's own account is untouched.
+        let owner_required: bool =
+            sqlx::query_scalar("SELECT password_change_required FROM users WHERE id = $1")
+                .bind(owner_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap_or_else(|e| panic!("read owner flag: {e}"));
+        assert!(!owner_required);
+
+        cleanup(&pool, &[owner_id, member_id], &[org_id]).await;
+    }
+
     /// A key-holder wrap can only be added for a target who already holds an
     /// admin, super_admin or owner role, never a plain member.
     #[actix_web::test]

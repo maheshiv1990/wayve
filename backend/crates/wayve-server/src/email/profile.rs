@@ -43,6 +43,7 @@ pub async fn get_me(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
         r#"
         SELECT u.id, u.email, u.first_name, u.last_name,
                u.auth_provider, u.username, (u.password IS NOT NULL) AS has_password,
+               u.password_change_required,
                u.account_type, u.organization_id, u.recovery_mode, u.theme_json,
                u.avatar_path, u.chat_encrypt_files, u.meeting_alert_minutes,
                o.slug AS organization_slug, o.name AS organization_name,
@@ -76,6 +77,8 @@ pub async fn get_me(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
         .unwrap_or_else(|_| "local".to_string());
     let has_password: bool = row.try_get("has_password").unwrap_or(true);
     let username: Option<String> = row.try_get("username").ok().flatten();
+    // True while the session is held to changing a temporary password.
+    let password_change_required: bool = row.try_get("password_change_required").unwrap_or(false);
     let account_type: String = row.get("account_type");
     let organization_id: Option<i32> = row.try_get("organization_id").ok().flatten();
     let organization_slug: Option<String> = row.try_get("organization_slug").ok().flatten();
@@ -125,6 +128,7 @@ pub async fn get_me(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
         "last_name": last_name,
         "auth_provider": auth_provider,
         "has_password": has_password,
+        "password_change_required": password_change_required,
         "username": username,
         "account_type": account_type,
         "effective_role": access.role,

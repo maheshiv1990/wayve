@@ -4,6 +4,7 @@ import { useAuth } from "../auth/useAuth";
 import {
   MIN_PASSWORD_LENGTH,
   PASSWORD_LENGTH_MESSAGE,
+  TEMP_PASSWORD_VALID_HOURS,
   passwordTooShort,
 } from "../auth/passwordPolicy";
 import { rewrapMemberForPasswordReset } from "../orgKeys/ownerImpersonate";
@@ -328,7 +329,8 @@ export default function MembersRolesPanel(props: Props) {
           <p style={{ margin: "4px 0", fontSize: 12, color: "#92400e" }}>
             Share this with the member out-of-band (Slack, SMS, in person). They
             keep all their existing notes / files / messages — only the password
-            changed.
+            changed. It works for {TEMP_PASSWORD_VALID_HOURS} hours, and they
+            must choose their own password when they sign in.
           </p>
           <button
             type="button"
@@ -384,7 +386,9 @@ export default function MembersRolesPanel(props: Props) {
               Your browser will re-wrap this member's private key under the new
               password using the org master key. The member keeps all their
               existing notes / files / messages — they just log in with the new
-              password. Share the new password out-of-band.
+              password. Share the new password out-of-band. It works for{" "}
+              {TEMP_PASSWORD_VALID_HOURS} hours, and they must choose their own
+              when they sign in.
             </p>
             <form onSubmit={submitResetPassword}>
               <label style={{ display: "block", margin: "12px 0" }}>
@@ -495,6 +499,10 @@ export default function MembersRolesPanel(props: Props) {
           <div>
             <strong>{lastCreated.email}</strong> created as{" "}
             {ROLE_LABELS[normalizeRole(lastCreated.role)]}.
+          </div>
+          <div>
+            The password works for {TEMP_PASSWORD_VALID_HOURS} hours. They must
+            choose their own when they first sign in.
           </div>
           <div className="rbac-create-password">
             Temporary password (shown once):{" "}

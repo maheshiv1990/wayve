@@ -240,14 +240,32 @@ mod tests {
             "correct code → account created"
         );
 
-        let row = sqlx::query("SELECT id, email_verified FROM users WHERE email = $1")
-            .bind(&new_email)
-            .fetch_one(&pool)
-            .await
-            .unwrap_or_else(|e| panic!("created user missing: {e}"));
+        let row = sqlx::query(
+            "SELECT id, email_verified, password_change_required,
+                    temp_password_expires_at > NOW() AS expires_later,
+                    temp_password_expires_at <= NOW() + INTERVAL '73 hours' AS expires_soon
+               FROM users WHERE email = $1",
+        )
+        .bind(&new_email)
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|e| panic!("created user missing: {e}"));
         assert!(
             row.get::<bool, _>("email_verified"),
             "the address was just proven — the user must not hit the unverified-login gate"
+        );
+        // CASA 1.1.2: the admin knows this password, so it is temporary.
+        assert!(
+            row.get::<bool, _>("password_change_required"),
+            "an admin-created account must change its password at first sign-in"
+        );
+        assert_eq!(
+            (
+                row.get::<Option<bool>, _>("expires_later"),
+                row.get::<Option<bool>, _>("expires_soon")
+            ),
+            (Some(true), Some(true)),
+            "the temporary password has an expiry, within the 72 hour window"
         );
 
         // The code is burned on use, so replaying it mints no second account.
