@@ -26,7 +26,7 @@ import { useAuth } from "./auth/useAuth";
 import { hasSessionHint } from "./auth/token";
 import { homePathForUser, normalizeAccountType } from "./auth/accountHome";
 import { canViewIntegrations } from "./auth/permissions";
-import { SPLIT_APPS } from "./components/LayoutConfig";
+import { SPLIT_APPS, TasksView } from "./components/LayoutConfig";
 import {
   loadOrganizationAdminHome,
   loadPlatformAdminHome,
@@ -256,6 +256,10 @@ export default function App() {
           {SPLIT_APPS.filter((app) => app.autoRoute !== false).map((app) => (
             <Route key={app.key} path={app.path} element={<app.Comp />} />
           ))}
+
+          {/* A single task opens in the Tasks board's edit modal; the board
+                  reads `:taskNumber` (the task's # number) and keeps the URL in step. */}
+          <Route path="/tasks/:taskNumber" element={<TasksView />} />
 
           {/* A single ticket opens on its own page (Tickets board routes here
                   via config.detailPath) instead of the edit modal. */}

@@ -47,7 +47,9 @@ const ChatView = lazy(APP_LOADERS.chat);
 const SchedulerView = lazy(APP_LOADERS.scheduler);
 const DriveView = lazy(APP_LOADERS.drive);
 const NotesView = lazy(APP_LOADERS.notes);
-const TasksView = lazy(APP_LOADERS.tasks);
+// Exported so App's `/tasks/:taskNumber` route renders this same component as
+// `/tasks`; a second lazy() wrapper would remount the board on every open.
+export const TasksView = lazy(APP_LOADERS.tasks);
 const UserStoriesView = lazy(APP_LOADERS.userstories);
 const TicketsView = lazy(APP_LOADERS.tickets);
 const DocumentsView = lazy(APP_LOADERS.documents);

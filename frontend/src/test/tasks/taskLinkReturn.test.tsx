@@ -1,10 +1,17 @@
-// A chat task link navigates to /tasks?task=<id>, which opens the task's
-// details modal directly. Closing that modal returns the user to Messages
-// (/chat) rather than leaving them on the full task list.
+// A task's URL is /tasks/<n> (its # number). Opening a task on the board puts
+// that in the address bar and closing it takes it out. A task reached through
+// an in-app link goes back to that page on close; one loaded straight from the
+// URL (reload, pasted link) stays on the task list.
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Routes, Route } from "react-router-dom";
+import {
+  Link,
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+} from "react-router-dom";
 
 vi.mock("../../api/tasks", () => ({
   getTasks: vi.fn().mockResolvedValue([
@@ -47,25 +54,84 @@ vi.mock("../../search/SearchContext", () => ({
 
 import Tasks from "../../tasks/Tasks";
 
-describe("task link → close returns to Messages", () => {
+function LocationProbe() {
+  const location = useLocation();
+  return (
+    <div data-testid="location">{location.pathname + location.search}</div>
+  );
+}
+
+function renderAt(entry: string) {
+  const tasksPage = (
+    <>
+      <Tasks />
+      <LocationProbe />
+    </>
+  );
+  render(
+    <MemoryRouter initialEntries={[entry]}>
+      <Routes>
+        <Route path="/tasks" element={tasksPage} />
+        <Route path="/tasks/:taskNumber" element={tasksPage} />
+        <Route
+          path="/chat"
+          element={
+            <div>
+              Messages page <Link to="/tasks/42">#42 Ship the thing</Link>
+            </div>
+          }
+        />
+      </Routes>
+    </MemoryRouter>
+  );
+}
+
+const location = () => screen.getByTestId("location").textContent;
+const closeModal = () =>
+  userEvent.click(screen.getByRole("button", { name: "Close modal" }));
+
+describe("task URLs", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("opens the linked task, then navigates to /chat on close", async () => {
-    render(
-      <MemoryRouter initialEntries={["/tasks?task=42"]}>
-        <Routes>
-          <Route path="/tasks" element={<Tasks />} />
-          <Route path="/chat" element={<div>Messages page</div>} />
-        </Routes>
-      </MemoryRouter>
-    );
+  it("puts /tasks/<n> in the URL on open and removes it on close", async () => {
+    renderAt("/tasks");
+    const names = await screen.findAllByRole("button", {
+      name: "Ship the thing",
+    });
+    await userEvent.click(names[0]);
 
-    // The deep link opens the task's details modal directly.
+    await waitFor(() => expect(screen.getByText("Edit Task")).toBeTruthy());
+    expect(location()).toBe("/tasks/42");
+
+    await closeModal();
+    await waitFor(() => expect(location()).toBe("/tasks"));
+    expect(screen.queryByText("Edit Task")).toBeNull();
+  });
+
+  it("opens /tasks/<n> loaded directly and stays on Tasks when closed", async () => {
+    renderAt("/tasks/42");
     await waitFor(() => expect(screen.getByText("Edit Task")).toBeTruthy());
     expect(screen.getByDisplayValue("Ship the thing")).toBeTruthy();
 
-    // Closing the modal returns to Messages.
-    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
+    await closeModal();
+    await waitFor(() => expect(location()).toBe("/tasks"));
+    expect(screen.queryByText("Messages page")).toBeNull();
+  });
+
+  it("moves a legacy ?task= URL to /tasks/<n>", async () => {
+    renderAt("/tasks?task=42");
+    await waitFor(() => expect(screen.getByText("Edit Task")).toBeTruthy());
+    await waitFor(() => expect(location()).toBe("/tasks/42"));
+  });
+
+  it("goes back to the linking page when a task link is closed", async () => {
+    renderAt("/chat");
+    await userEvent.click(screen.getByRole("link", { name: /Ship the thing/ }));
+
+    await waitFor(() => expect(screen.getByText("Edit Task")).toBeTruthy());
+    expect(location()).toBe("/tasks/42");
+
+    await closeModal();
     await waitFor(() => expect(screen.getByText("Messages page")).toBeTruthy());
   });
 });

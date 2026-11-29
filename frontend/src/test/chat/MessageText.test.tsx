@@ -20,14 +20,14 @@ describe("MessageText", () => {
   it("turns a copied task snippet into an in-app router link", () => {
     renderText("#42 Ship the thing");
     const link = screen.getByRole("link", { name: "#42 Ship the thing" });
-    expect(link.getAttribute("href")).toBe("/tasks?ref=42");
+    expect(link.getAttribute("href")).toBe("/tasks/42");
     expect(link.getAttribute("target")).toBeNull();
   });
 
   it("peels trailing punctuation off a task snippet", () => {
     renderText("see #42 Ship the thing.");
     const link = screen.getByRole("link", { name: "#42 Ship the thing" });
-    expect(link.getAttribute("href")).toBe("/tasks?ref=42");
+    expect(link.getAttribute("href")).toBe("/tasks/42");
     expect(link.textContent).toBe("#42 Ship the thing");
   });
 

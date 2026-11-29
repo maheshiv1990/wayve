@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { peelTaskRefTrailing, taskRefPath } from "../../tasks/taskShareLink";
+import { peelTaskRefTrailing, taskPath } from "../../tasks/taskShareLink";
 
 // Bare URLs and task references (`#42 Task name`) become links. Same-origin URLs and
 // task refs use router links so the click navigates client-side; external URLs open in
@@ -62,7 +62,7 @@ export default function MessageText({ text }: { text: string }) {
         if (token.kind === "taskRef") {
           return (
             <span key={i}>
-              <Link className="message-link" to={taskRefPath(token.ref)}>
+              <Link className="message-link" to={taskPath(token.ref)}>
                 {token.label}
               </Link>
               {token.trailing}
