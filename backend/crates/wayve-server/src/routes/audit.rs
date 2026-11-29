@@ -780,13 +780,14 @@ pub async fn upsert_siem_settings(
         return Ok(HttpResponse::BadRequest()
             .json(serde_json::json!({ "message": "Webhook URL is required" })));
     }
-    let scheme_ok = webhook_url.is_empty()
-        || webhook_url.starts_with("https://")
-        || webhook_url.starts_with("http://");
-    if !scheme_ok {
-        return Ok(HttpResponse::BadRequest().json(
-            serde_json::json!({ "message": "Webhook URL must start with http:// or https://" }),
-        ));
+    // Audit events and the bearer token are posted here from inside our
+    // network: https to a public host only (`wayve_security::outbound`,
+    // CASA 5.1.5, 4.1.1).
+    if !webhook_url.is_empty()
+        && let Err(e) = wayve_security::outbound::check_url(webhook_url).await
+    {
+        return Ok(HttpResponse::BadRequest()
+            .json(serde_json::json!({ "message": format!("Webhook URL refused: {e}") })));
     }
 
     let existing =
@@ -910,10 +911,15 @@ pub async fn test_siem_settings(req: HttpRequest, pool: web::Data<PgPool>) -> Ap
     }
 
     let token = decrypt_siem_token(&row)?;
-    let client = reqwest::Client::builder()
+    // A URL saved before the guard existed gets the same check as a new one.
+    if let Err(e) = wayve_security::outbound::parse_public_url(&row.webhook_url) {
+        return Ok(HttpResponse::BadRequest()
+            .json(serde_json::json!({ "message": format!("Webhook URL refused: {e}") })));
+    }
+    let client = wayve_security::outbound::client_builder()
         .timeout(Duration::from_secs(5))
         .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
+        .map_err(|e| AppError::Internal(format!("SIEM HTTP client build failed: {e}")))?;
     let mut request = client.post(&row.webhook_url).json(&serde_json::json!({
         "event_type": "siem_webhook_test",
         "scope": ctx.scope.as_str(),

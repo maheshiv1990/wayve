@@ -1,10 +1,9 @@
-//! Thin Jira Cloud REST client: the shared `HTTP_CLIENT`, a per-connection base
+//! Thin Jira Cloud REST client: the guarded outbound client, a per-connection base
 //! URL (overridable for tests via `external::jira_api_base`), and Basic auth from
 //! the connection's email and API token. There is no `BadGateway` variant, so
 //! transport errors and non-2xx render as 500, while 401 and 403 surface as
 //! `AppError::Unauthorized`.
 
-use crate::email::oauth::HTTP_CLIENT;
 use crate::prelude::*;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -16,8 +15,16 @@ use super::models::{
     JiraConnection, JiraIssue, JiraSearchResponse, JiraTransition, JiraTransitionsResponse,
 };
 
+/// The base URL is user-supplied, so requests use the guarded client: no
+/// redirects, no internal addresses (`wayve_security::outbound`, CASA 5.1.5).
+fn http() -> &'static reqwest::Client {
+    wayve_security::outbound::client()
+}
+
 pub struct JiraClient {
     base: String,
+    /// The base URL as the user saved it, rechecked before every request.
+    saved_base: String,
     auth: String,
 }
 
@@ -28,7 +35,11 @@ impl JiraClient {
             "Basic {}",
             STANDARD.encode(format!("{}:{}", conn.email, conn.api_token))
         );
-        Self { base, auth }
+        Self {
+            base,
+            saved_base: conn.base_url.clone(),
+            auth,
+        }
     }
 
     fn url(&self, path: &str) -> String {
@@ -50,6 +61,8 @@ impl JiraClient {
     }
 
     async fn send(&self, builder: reqwest::RequestBuilder) -> Result<reqwest::Response, AppError> {
+        wayve_security::outbound::parse_public_url(&self.saved_base)
+            .map_err(|e| AppError::bad_request(format!("Jira base URL refused: {e}")))?;
         let resp = builder
             .timeout(Duration::from_secs(20))
             .header("Authorization", &self.auth)
@@ -78,7 +91,7 @@ impl JiraClient {
     /// Validate the credentials: 401 or 403 means they are bad.
     pub async fn test_connection(&self) -> Result<(), AppError> {
         let url = self.url("/myself");
-        let _: Value = self.send_json(HTTP_CLIENT.get(&url)).await?;
+        let _: Value = self.send_json(http().get(&url)).await?;
         Ok(())
     }
 
@@ -105,8 +118,7 @@ impl JiraClient {
                 query.push(("nextPageToken", t.clone()));
             }
 
-            let resp: JiraSearchResponse =
-                self.send_json(HTTP_CLIENT.get(&url).query(&query)).await?;
+            let resp: JiraSearchResponse = self.send_json(http().get(&url).query(&query)).await?;
             let next = resp.next_page_token.clone();
             all.extend(resp.issues);
 
@@ -122,14 +134,14 @@ impl JiraClient {
 
     pub async fn list_transitions(&self, key: &str) -> Result<Vec<JiraTransition>, AppError> {
         let url = self.url(&format!("/issue/{key}/transitions"));
-        let resp: JiraTransitionsResponse = self.send_json(HTTP_CLIENT.get(&url)).await?;
+        let resp: JiraTransitionsResponse = self.send_json(http().get(&url)).await?;
         Ok(resp.transitions)
     }
 
     pub async fn transition_issue(&self, key: &str, transition_id: &str) -> Result<(), AppError> {
         let url = self.url(&format!("/issue/{key}/transitions"));
         self.send(
-            HTTP_CLIENT
+            http()
                 .post(&url)
                 .json(&serde_json::json!({ "transition": { "id": transition_id } })),
         )
@@ -140,7 +152,7 @@ impl JiraClient {
     pub async fn update_summary(&self, key: &str, summary: &str) -> Result<(), AppError> {
         let url = self.url(&format!("/issue/{key}"));
         self.send(
-            HTTP_CLIENT
+            http()
                 .put(&url)
                 .json(&serde_json::json!({ "fields": { "summary": summary } })),
         )

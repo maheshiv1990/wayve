@@ -7,6 +7,7 @@ pub mod embed;
 pub mod encryption;
 pub mod jwt;
 pub mod oauth;
+pub mod outbound;
 pub mod password;
 pub mod rbac;
 pub mod sso;

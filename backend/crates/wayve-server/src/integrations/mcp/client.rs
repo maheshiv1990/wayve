@@ -2,16 +2,13 @@
 //! the only transport usable from a hosted backend. It speaks JSON-RPC 2.0 to a
 //! single endpoint.
 //!
-//! It uses its own HTTP client for SSRF reasons: the server URL is admin-supplied
-//! and fetched from inside the VPC, so every call revalidates that it is https and
-//! resolves to a publicly routable IP (the EC2 metadata endpoint 169.254.169.254 is
-//! the load-bearing block), and redirects are disabled so a 302 cannot bounce past
-//! that guard. Residual risk is DNS rebinding between our `lookup_host` and
-//! reqwest's own resolution; revalidating on every request shrinks the window.
+//! The server URL is admin-supplied and fetched from inside the VPC, so it goes
+//! through the shared outbound guard (`wayve_security::outbound`, CASA 5.1.5):
+//! every call rechecks that the URL is https to a public host, and the client
+//! never follows a redirect and connects only to addresses the guard's resolver
+//! vetted, so neither a 302 nor a changed DNS answer can reach an internal address.
 
 use crate::prelude::*;
-use reqwest::Url;
-use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::Duration;
 use tracing::warn;
@@ -23,99 +20,22 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024; // 1 MiB per JSON-RPC body
 const MAX_TOOLS_PAGES: usize = 20;
 
-/// Dedicated outbound client: redirects OFF, tight timeouts.
+/// Dedicated guarded client: redirects off, guarded DNS, tight timeouts.
 static MCP_HTTP_CLIENT: Lazy<Client> = Lazy::new(|| {
-    Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
+    wayve_security::outbound::client_builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .build()
-        .unwrap()
+        .unwrap_or_else(|e| panic!("MCP HTTP client build failed: {e}"))
 });
 
-/// True when `ip` is private or internal and must be refused. `is_link_local`
-/// (169.254.0.0/16) covers the cloud metadata endpoint.
-fn is_blocked_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                || v4.octets()[0] == 0
-                // 100.64.0.0/10 carrier-grade NAT
-                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64)
-        }
-        IpAddr::V6(v6) => {
-            if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
-                return true;
-            }
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_blocked_ip(IpAddr::V4(v4));
-            }
-            let seg0 = v6.segments()[0];
-            // fc00::/7 unique-local OR fe80::/10 link-local
-            (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfe80
-        }
-    }
-}
-
-/// SSRF gate: require https and ensure every address the host resolves to is
-/// publicly routable. Bypassed only by the test-only `MCP_ALLOW_PRIVATE_HOSTS`.
+/// SSRF gate: https only, and every address the host resolves to must be
+/// public. The rules live in `wayve_security::outbound`.
 pub async fn validate_server_url(url: &str) -> Result<(), AppError> {
-    // Parse first, so even a bypassed test URL must be well-formed.
-    let parsed = Url::parse(url).map_err(|_| AppError::bad_request("Invalid MCP server URL"))?;
-
-    if crate::external::mcp_allow_private_hosts() {
-        return Ok(());
-    }
-
-    if parsed.scheme() != "https" {
-        return Err(AppError::bad_request("MCP server URL must use https"));
-    }
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| AppError::bad_request("MCP server URL has no host"))?
-        .to_ascii_lowercase();
-    if host == "localhost"
-        || host.ends_with(".localhost")
-        || host.ends_with(".local")
-        || host.ends_with(".internal")
-    {
-        return Err(AppError::bad_request(
-            "MCP server URL must be a public host",
-        ));
-    }
-    let port = parsed.port_or_known_default().unwrap_or(443);
-
-    // A hostname must have every resolved address checked, not just the first.
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        if is_blocked_ip(ip) {
-            return Err(AppError::bad_request(
-                "MCP server URL resolves to a non-public address",
-            ));
-        }
-        return Ok(());
-    }
-
-    let addrs = tokio::net::lookup_host((host.as_str(), port))
+    wayve_security::outbound::check_url(url)
         .await
-        .map_err(|_| AppError::bad_request("Could not resolve MCP server host"))?;
-    let mut resolved_any = false;
-    for addr in addrs {
-        resolved_any = true;
-        if is_blocked_ip(addr.ip()) {
-            return Err(AppError::bad_request(
-                "MCP server URL resolves to a non-public address",
-            ));
-        }
-    }
-    if !resolved_any {
-        return Err(AppError::bad_request("Could not resolve MCP server host"));
-    }
-    Ok(())
+        .map(|_| ())
+        .map_err(|e| AppError::bad_request(format!("MCP server URL refused: {e}")))
 }
 
 /// A live MCP session against one server.
@@ -322,29 +242,6 @@ fn parse_sse_json(raw: &str) -> Result<Value, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::{Ipv4Addr, Ipv6Addr};
-
-    #[test]
-    fn blocks_metadata_and_private_ips() {
-        assert!(is_blocked_ip(IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))));
-        assert!(is_blocked_ip(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))));
-        assert!(is_blocked_ip(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5))));
-        assert!(is_blocked_ip(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1))));
-        assert!(is_blocked_ip(IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1))));
-        assert!(is_blocked_ip(IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0))));
-        assert!(is_blocked_ip(IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1))));
-        assert!(is_blocked_ip(IpAddr::V6(Ipv6Addr::LOCALHOST)));
-        assert!(is_blocked_ip("fd00::1".parse().unwrap()));
-        assert!(is_blocked_ip("fe80::1".parse().unwrap()));
-        assert!(is_blocked_ip("::ffff:169.254.169.254".parse().unwrap()));
-    }
-
-    #[test]
-    fn allows_public_ips() {
-        assert!(!is_blocked_ip(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))));
-        assert!(!is_blocked_ip(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))));
-        assert!(!is_blocked_ip("2606:4700:4700::1111".parse().unwrap()));
-    }
 
     #[tokio::test]
     #[serial_test::serial]

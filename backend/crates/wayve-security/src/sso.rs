@@ -115,11 +115,25 @@ static JWKS_CACHE: Lazy<MokaCache<String, Jwks>> = Lazy::new(|| {
         .build()
 });
 
-fn http_client() -> reqwest::Client {
-    reqwest::Client::builder()
+/// Guarded client for the IdP: the issuer and the endpoints in its discovery
+/// document are supplied by an org admin, so requests to them must not reach
+/// internal addresses or follow redirects (`crate::outbound`, CASA 5.1.5).
+static HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
+    crate::outbound::client_builder()
         .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
         .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+        .unwrap_or_else(|e| panic!("SSO HTTP client build failed: {e}"))
+});
+
+fn http_client() -> &'static reqwest::Client {
+    &HTTP_CLIENT
+}
+
+/// Refuse an IdP URL that is not https to a public host.
+fn public_idp_url(what: &str, url: &str) -> Result<()> {
+    crate::outbound::parse_public_url(url)
+        .map(|_| ())
+        .map_err(|e| anyhow!("{what} refused: {e}"))
 }
 
 /// Trim a trailing slash so `${issuer}/.well-known/...` is well-formed.
@@ -149,6 +163,7 @@ pub async fn discovery(issuer: &str) -> Result<DiscoveryDoc> {
         return Ok(doc);
     }
     let url = format!("{issuer}/.well-known/openid-configuration");
+    public_idp_url("OIDC issuer", &url)?;
     let resp = http_client()
         .get(&url)
         .header("Accept", "application/json")
@@ -173,6 +188,11 @@ pub async fn discovery(issuer: &str) -> Result<DiscoveryDoc> {
             doc.issuer
         ));
     }
+    // The document names the URLs we call next (and send the client secret
+    // to), so they get the same check as the issuer.
+    public_idp_url("OIDC token_endpoint", &doc.token_endpoint)?;
+    public_idp_url("OIDC jwks_uri", &doc.jwks_uri)?;
+    public_idp_url("OIDC authorization_endpoint", &doc.authorization_endpoint)?;
     DISCOVERY_CACHE.insert(issuer, doc.clone()).await;
     Ok(doc)
 }
@@ -182,6 +202,7 @@ pub async fn jwks(jwks_uri: &str) -> Result<Jwks> {
     if let Some(jwks) = JWKS_CACHE.get(jwks_uri).await {
         return Ok(jwks);
     }
+    public_idp_url("OIDC jwks_uri", jwks_uri)?;
     let resp = http_client()
         .get(jwks_uri)
         .header("Accept", "application/json")
@@ -263,6 +284,7 @@ pub async fn exchange_code(
         ("client_secret", client_secret),
         ("code_verifier", pkce_verifier),
     ];
+    public_idp_url("OIDC token_endpoint", &discovery.token_endpoint)?;
     let resp = http_client()
         .post(&discovery.token_endpoint)
         .header("Accept", "application/json")
