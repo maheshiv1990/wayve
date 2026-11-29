@@ -10,7 +10,7 @@
 use actix_web::web;
 
 use crate::{
-    ai, billing, call, chat, demo, docs, documents, drive, email, embed, feature_access, figma,
+    ai, billing, call, chat, demo, docs, documents, drive, email, embed, feature_access,
     github_app, github_oauth, github_proxy, home, integrations, notes, openapi, organization,
     platform_billing, platform_team, platform_ui, reminders, repo_access, routes, scheduler, scim,
     slack_oauth, tasks, tickets, user_stories, webhooks, workspace,
@@ -43,7 +43,6 @@ pub fn wire(cfg: &mut web::ServiceConfig) {
             .configure(github_oauth::routes)
             .configure(github_app::routes)
             .configure(slack_oauth::routes)
-            .configure(figma::routes)
             .configure(openapi::routes)
             .configure(webhooks::routes)
             .configure(docs::routes)
@@ -60,7 +59,6 @@ pub fn wire(cfg: &mut web::ServiceConfig) {
     .configure(github_oauth::public_routes)
     .configure(github_app::public_routes)
     .configure(slack_oauth::public_routes)
-    .configure(figma::public_routes)
     .configure(billing::public_routes)
     .configure(integrations::public_routes)
     // SCIM 2.0 mounts at /scim/v2 per RFC 7644, not under /api, and

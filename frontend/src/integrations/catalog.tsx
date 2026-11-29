@@ -10,7 +10,7 @@ import { BrandIcon } from "./BrandIcon";
 import { hasPermission } from "../auth/permissions";
 
 export type IntegrationKey =
-  "gmail" | "jira" | "github" | "slack" | "gitlab" | "figma" | "mcp";
+  "gmail" | "jira" | "github" | "slack" | "gitlab" | "mcp";
 
 // The slice of the signed-in user these rules read. Kept structural so both
 // call sites can pass their own user object.
@@ -55,7 +55,6 @@ export const INTEGRATIONS: IntegrationDef[] = [
   { key: "github", name: "GitHub", icon: <BrandIcon name="github" /> },
   { key: "slack", name: "Slack", icon: <BrandIcon name="slack" /> },
   { key: "gitlab", name: "GitLab", icon: <BrandIcon name="gitlab" /> },
-  { key: "figma", name: "Figma", icon: <BrandIcon name="figma" /> },
   {
     key: "mcp",
     name: "Connect MCP",

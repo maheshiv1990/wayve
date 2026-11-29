@@ -24,7 +24,7 @@ function MailScreen() {
     },
     {
       from: "Camille Laurent",
-      subject: "Re: Design sync notes + Figma link",
+      subject: "Re: Design sync notes + mockup link",
       time: "Yest",
     },
     {

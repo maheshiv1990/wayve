@@ -22,7 +22,8 @@ const GOOGLE_SCOPES: { scope: string; access: string; use: string }[] = [
   },
   {
     scope: "gmail.modify",
-    access: "Your Gmail messages, threads, labels and attachments, and permission to send mail from your account.",
+    access:
+      "Your Gmail messages, threads, labels and attachments, and permission to send mail from your account.",
     use: "To show your inbox and search results, and carry out actions you choose in the app: send messages you write, mark messages read or unread, star or label them, and move them to Trash or restore them.",
   },
   {
@@ -272,8 +273,8 @@ export default function Privacy() {
             </li>
             <li>
               Services you choose to connect (for example Slack, GitHub, GitLab,
-              Figma, Atlassian, Zoom or Microsoft) — only the data needed for
-              the integration you turned on.
+              Atlassian, Zoom or Microsoft) — only the data needed for the
+              integration you turned on.
             </li>
           </ul>
           <p>

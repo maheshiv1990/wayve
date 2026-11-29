@@ -25,7 +25,7 @@ struct IntegrationStatus {
 
 /// "Connected" means a stored connection that is also enabled — a disabled row
 /// is set up but not active, and the sidebar shouldn't advertise it as working.
-/// Gmail, GitHub and Figma have no enabled flag: the row's existence is the
+/// Gmail and GitHub have no enabled flag: the row's existence is the
 /// connection.
 #[get("/integrations/status")]
 #[instrument(target = "http", skip(req, pool))]
@@ -36,7 +36,6 @@ pub async fn get_status(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult 
         "SELECT
             EXISTS(SELECT 1 FROM email_accounts WHERE user_id = $1) AS gmail,
             EXISTS(SELECT 1 FROM github_accounts WHERE user_id = $1) AS github,
-            EXISTS(SELECT 1 FROM figma_accounts WHERE user_id = $1) AS figma,
             EXISTS(
                 SELECT 1 FROM user_jira_connections WHERE user_id = $1 AND enabled
             ) AS jira,
@@ -63,7 +62,7 @@ pub async fn get_status(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult 
     .fetch_one(pool.get_ref())
     .await?;
 
-    let connected = ["gmail", "github", "figma", "jira", "gitlab", "slack", "mcp"]
+    let connected = ["gmail", "github", "jira", "gitlab", "slack", "mcp"]
         .into_iter()
         .filter(|key| row.try_get::<bool, _>(*key).unwrap_or(false))
         .map(str::to_string)

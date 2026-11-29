@@ -52,7 +52,6 @@ import { getApiBase } from "../config/env";
 import { JiraBadge } from "./JiraPanel";
 import { GitlabBadge } from "./GitlabBadge";
 import TaskStatusIcon from "./TaskStatusIcon";
-import FigmaLinks from "../integrations/FigmaLinks";
 import AiFixPanel from "../aifix/AiFixPanel";
 import { storyKey } from "../userstories/storyKey";
 import type { AiFixApi } from "../api/aiFix";
@@ -816,9 +815,6 @@ export type TasksConfig = {
     // The board's items have a Reviewer (shown as a list column, and sent with
     // every save). Stories and tickets; plain tasks have no reviewer.
     reviewer?: boolean;
-    // Shows the "Design" section in the editor, for attaching Figma files.
-    // On for the workspace boards; personal Tasks leave it off.
-    figmaLinks?: boolean;
     // The list view's table text is two pixels larger (see
     // .workspace-large-text in index.css). On for User Stories and Tickets.
     largeText?: boolean;
@@ -3427,22 +3423,6 @@ export default function Tasks({
                   ))}
                 </ul>
               )}
-
-            {/* Designs attach to a saved item, so this appears once the
-                ticket or story exists — there is no id to hang them on
-                before the first save. */}
-            {config.features.figmaLinks && isEditing && editingId != null && (
-              <div className="task-compose-designs">
-                <span className="task-compose-designs-label">Design</span>
-                <FigmaLinks
-                  owner={
-                    config.storageKey === "tickets"
-                      ? { ticketId: editingId }
-                      : { userStoryId: editingId }
-                  }
-                />
-              </div>
-            )}
 
             {error && <div className="task-error">{error}</div>}
 

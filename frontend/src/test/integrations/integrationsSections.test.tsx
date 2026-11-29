@@ -27,14 +27,12 @@ vi.mock("../../api/github", () => ({
 }));
 vi.mock("../../api/gitlab", () => ({ getGitlabConnection: connected(false) }));
 vi.mock("../../api/slack", () => ({ getSlackConnection: connected(false) }));
-vi.mock("../../api/figma", () => ({ getFigmaConnection: connected(false) }));
 vi.mock("../../api/mcp", () => ({
   getMcpConnections: () => Promise.resolve([]),
 }));
 vi.mock("../../api/email", () => ({ getAccounts: () => Promise.resolve([]) }));
 for (const panel of [
   "../../integrations/SlackPanel",
-  "../../integrations/FigmaPanel",
   "../../integrations/McpPanel",
   "../../integrations/GitLabPanel",
   "../../integrations/GitHubPanel",

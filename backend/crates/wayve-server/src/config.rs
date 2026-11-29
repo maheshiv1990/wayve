@@ -464,21 +464,6 @@ pub fn slack_oauth() -> SlackOAuthConfig {
     }
 }
 
-/// Figma OAuth app credentials, for attaching design files to board items.
-pub struct FigmaOAuthConfig {
-    pub client_id: Option<String>,
-    pub client_secret: Option<String>,
-    pub redirect_uri: Option<String>,
-}
-
-pub fn figma_oauth() -> FigmaOAuthConfig {
-    FigmaOAuthConfig {
-        client_id: var_opt("FIGMA_CLIENT_ID"),
-        client_secret: var_opt("FIGMA_CLIENT_SECRET"),
-        redirect_uri: var_opt("FIGMA_OAUTH_REDIRECT_URI"),
-    }
-}
-
 pub struct OutlookOAuthConfig {
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
@@ -523,7 +508,6 @@ pub fn validate() {
     feature("github oauth", github_oauth().client_id.is_some());
     feature("github app (org repos)", github_app().is_some());
     feature("slack oauth", slack_oauth().client_id.is_some());
-    feature("figma oauth", figma_oauth().client_id.is_some());
     feature("outlook oauth", outlook_oauth().client_id.is_some());
     feature("smtp (email send)", smtp().is_ok());
 }
