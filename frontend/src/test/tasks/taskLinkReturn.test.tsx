@@ -29,6 +29,20 @@ vi.mock("../../api/tasks", () => ({
       project_key: null,
       created_at: "2026-07-01T00:00:00Z",
     },
+    {
+      id: 7,
+      task_number: 3,
+      name: "Numbered three",
+      description: "Its id is not its number.",
+      priority: 2,
+      status: "todo",
+      assigned_by: null,
+      assignee: null,
+      assignee_id: null,
+      project_id: null,
+      project_key: null,
+      created_at: "2026-07-02T00:00:00Z",
+    },
   ]),
   getProjects: vi.fn().mockResolvedValue([]),
   getAssignableUsers: vi.fn().mockResolvedValue([]),
@@ -122,6 +136,18 @@ describe("task URLs", () => {
     renderAt("/tasks?task=42");
     await waitFor(() => expect(screen.getByText("Edit Task")).toBeTruthy());
     await waitFor(() => expect(location()).toBe("/tasks/42"));
+  });
+
+  it("does not open a numbered task by its id", async () => {
+    renderAt("/tasks/7");
+    await waitFor(() => expect(location()).toBe("/tasks"));
+    expect(screen.queryByText("Edit Task")).toBeNull();
+  });
+
+  it("drops an unknown task number from the URL and keeps the query", async () => {
+    renderAt("/tasks/999?view=list");
+    await waitFor(() => expect(location()).toBe("/tasks?view=list"));
+    expect(screen.queryByText("Edit Task")).toBeNull();
   });
 
   it("goes back to the linking page when a task link is closed", async () => {

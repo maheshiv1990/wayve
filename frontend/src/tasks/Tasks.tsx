@@ -1600,7 +1600,8 @@ export default function Tasks({
   };
 
   // Open the target task once tasks have loaded. `/tasks/<n>` (and the older
-  // `?ref=<n>`) is the task's # number (task_number, falling back to id);
+  // `?ref=<n>`) is the task's # number (task_number; the id only for a task
+  // that has no number);
   // `?task=` is the database id, used by legacy URLs. An already-opened value
   // is skipped so closing the task doesn't reopen it.
   useEffect(() => {
@@ -1617,8 +1618,18 @@ export default function Tasks({
       taskParam != null
         ? tasks.find((t) => t.id === n)
         : (tasks.find((t) => t.task_number === n) ??
-          tasks.find((t) => t.id === n));
-    if (!target) return;
+          // The id stands in only for a task that has no number, the same
+          // rule setTaskUrl uses to build the URL. A numbered task is never
+          // reached by its id here, as GET /api/tasks/{n} never does either.
+          tasks.find((t) => t.task_number == null && t.id === n));
+    if (!target) {
+      // No such task: don't leave its number in the address bar.
+      if (taskNumberParam != null && syncTaskUrl) {
+        // casa-allow: open-redirect -- fixed in-app path `/tasks` plus this page's own query string (empty or "?…"), so the target can't leave the origin or change path
+        void navigate(`/tasks${location.search}`, { replace: true });
+      }
+      return;
+    }
     deepLinkApplied.current = rawKey;
     // Deferred for the same React 19 cascading-render reason as loadTasks above.
     // "default" is the key of the entry the browser loaded directly (reload,
