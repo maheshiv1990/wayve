@@ -1,6 +1,6 @@
 //! Row-Level Security isolation for the `reminders` table: a user reads and
 //! writes only their own reminders, a restricted connection with no GUC set
-//! sees nothing, and only `app.bypass` sees everything. The policy is generated
+//! sees nothing. The policy is generated
 //! by the batch-2 RLS block in infra/postgres/init.sql, which the test database
 //! must have applied.
 
@@ -11,10 +11,6 @@ mod tests {
 
     async fn seed_reminder(pool: &PgPool, user_id: i32, title: &str) -> i32 {
         let mut tx = pool.begin().await.unwrap_or_else(|e| panic!("begin: {e}"));
-        sqlx::query("SELECT set_config('app.bypass', 'on', true)")
-            .execute(&mut *tx)
-            .await
-            .unwrap_or_else(|e| panic!("bypass: {e}"));
         let id: i32 = sqlx::query_scalar(
             "INSERT INTO reminders (user_id, title, remind_at)
              VALUES ($1, $2, NOW() + INTERVAL '1 hour') RETURNING id",
@@ -53,9 +49,6 @@ mod tests {
 
     async fn cleanup(pool: &PgPool, reminder_ids: &[i32], user_ids: &[i32]) {
         if let Ok(mut tx) = pool.begin().await {
-            let _ = sqlx::query("SELECT set_config('app.bypass', 'on', true)")
-                .execute(&mut *tx)
-                .await;
             let _ = sqlx::query("DELETE FROM reminders WHERE id = ANY($1)")
                 .bind(reminder_ids)
                 .execute(&mut *tx)

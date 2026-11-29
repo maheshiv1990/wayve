@@ -361,9 +361,8 @@ pub async fn users_summary(req: HttpRequest, pool: web::Data<PgPool>) -> AppResu
     // users.account_type, so the total equals the sum of what each personal
     // user sees on their own profile.
     // notes is RLS-enabled; this platform-staff rollup SUMs storage (incl.
-    // notes) across all personal users, so it runs with the bypass GUC.
-    let mut tx = pool.begin().await?;
-    crate::db::apply_rls_bypass(&mut tx).await?;
+    // notes) across all personal users, so it runs as privileged work.
+    let mut tx = crate::db::begin_privileged(&pool).await?;
     let row = sqlx::query(
         r#"
         SELECT
@@ -447,9 +446,8 @@ pub async fn platform_users(
         .map(|s| format!("%{s}%"));
 
     // notes is RLS-enabled; this platform-staff per-user table SUMs storage
-    // (incl. notes) for arbitrary users, so it runs with the bypass GUC.
-    let mut tx = pool.begin().await?;
-    crate::db::apply_rls_bypass(&mut tx).await?;
+    // (incl. notes) for arbitrary users, so it runs as privileged work.
+    let mut tx = crate::db::begin_privileged(&pool).await?;
     let rows = sqlx::query(
         r#"
         SELECT
@@ -569,8 +567,7 @@ pub async fn delete_personal_user(
         .fetch_optional(pool.get_ref())
         .await?;
 
-    let mut tx = pool.begin().await?;
-    crate::db::apply_rls_bypass(&mut tx).await?;
+    let mut tx = crate::db::begin_privileged(&pool).await?;
     // notes.user_id has no FK, so it does not ride the cascade on `users`.
     sqlx::query("DELETE FROM notes WHERE user_id = $1")
         .bind(target_user_id)

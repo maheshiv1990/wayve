@@ -71,6 +71,12 @@ pub fn database_migrate_url() -> Option<String> {
     wayve_db::config::database_migrate_url()
 }
 
+/// The privileged pool's login (`DATABASE_PRIV_URL`), if set. See
+/// `wayve_db::config::database_priv_url`. Never log it: it holds a password.
+pub fn database_priv_url() -> Option<String> {
+    wayve_db::config::database_priv_url()
+}
+
 /// Whether this process runs the boot-time schema checks (`DB_SCHEMA_CHECKS`,
 /// default on). Prod turns them off on the worker containers: their login has
 /// no schema rights, and the API container runs them on the migrate login.

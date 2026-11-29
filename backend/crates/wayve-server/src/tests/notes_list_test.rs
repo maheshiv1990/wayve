@@ -24,14 +24,10 @@ mod tests {
         }
     }
 
-    /// Seeds a note `minutes` minutes old, through the bypass GUC so setup
+    /// Seeds a note `minutes` minutes old, on the pool login (not RLS-filtered) so setup
     /// isn't subject to RLS.
     async fn seed(pool: &PgPool, user_id: i32, title: &str, content: &str, minutes: i32) -> i32 {
         let mut tx = pool.begin().await.unwrap_or_else(|e| panic!("begin: {e}"));
-        sqlx::query("SELECT set_config('app.bypass', 'on', true)")
-            .execute(&mut *tx)
-            .await
-            .unwrap_or_else(|e| panic!("bypass: {e}"));
         let id: i32 = sqlx::query_scalar(
             "INSERT INTO notes (user_id, title, content, created_at, updated_at)
              VALUES ($1, $2, $3,
