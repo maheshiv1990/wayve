@@ -67,6 +67,7 @@ ENV_BACKUP="$SECRETS/backend.env.production.pre-secure"
 HBA_SRC="$REPO/infra/postgres/pg_hba.prod.conf"
 MIGRATION="$REPO/infra/postgres/migrations/2026-11-app-login-role.sql"
 ROLE_MIGRATION="$REPO/infra/postgres/migrations/2026-12-role-split.sql"
+GRANTS_MIGRATION="$REPO/infra/postgres/migrations/2026-12-table-grants.sql"
 OWNER_ROLE=wayve_owner
 WORKER_ROLE=wayve_worker
 MIGRATOR_ROLE=wayve_migrator
@@ -317,6 +318,10 @@ roles_split() { [ "$(su_psql -c "SELECT 1 FROM pg_roles WHERE rolname = '$OWNER_
 fix_ownership() {
   if roles_split; then
     su_psql < "$ROLE_MIGRATION" >/dev/null && echo "app objects belong to $OWNER_ROLE"
+    # Re-apply the per-table grants, so new tables get only what that file grants.
+    if [ -f "$GRANTS_MIGRATION" ]; then
+      su_psql < "$GRANTS_MIGRATION" >/dev/null && echo "per-table grants re-applied"
+    fi
   else
     su_psql < "$MIGRATION" >/dev/null && echo "app objects belong to $APP_ROLE"
   fi

@@ -168,11 +168,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE wayve_owner IN SCHEMA public
     GRANT USAGE, SELECT ON SEQUENCES TO wayve_backend, wayve_worker;
 ALTER DEFAULT PRIVILEGES FOR ROLE wayve_owner IN SCHEMA public
     GRANT EXECUTE ON FUNCTIONS TO wayve_backend, wayve_worker;
--- The same read grants wayve_app has on everything else today.
-ALTER DEFAULT PRIVILEGES FOR ROLE wayve_owner IN SCHEMA public
-    GRANT SELECT ON TABLES TO wayve_app;
-ALTER DEFAULT PRIVILEGES FOR ROLE wayve_owner IN SCHEMA public
-    GRANT USAGE ON SEQUENCES TO wayve_app;
+-- Nothing for wayve_app by default: it is granted table by table
+-- (2026-12-table-grants.sql).
 
 -- The superuser's default privileges gave the backend ALL (incl. TRUNCATE and
 -- TRIGGER) on what it creates (2026-11-app-login-role.sql); rows only now.

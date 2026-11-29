@@ -1327,10 +1327,11 @@ fn spawn_log_retention_pruner(pool: PgPool) {
     tokio::spawn(async move {
         loop {
             for (table, retention_days) in tables {
-                let query = format!(
-                    "DELETE FROM {table} WHERE created_at < NOW() - make_interval(days => $1)"
-                );
-                if let Err(e) = sqlx::query(&query)
+                // The app logins can't delete audit rows themselves (append-only
+                // grants): `app_prune_log` runs as the owner and keeps at least
+                // 7 days whatever the setting.
+                if let Err(e) = sqlx::query("SELECT app_prune_log($1, $2)")
+                    .bind(table)
                     .bind(retention_days)
                     .execute(&pool)
                     .await
