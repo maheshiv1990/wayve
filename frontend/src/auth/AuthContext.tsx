@@ -18,7 +18,6 @@ import {
 import RecoverySeedModal from "../recovery/RecoverySeedModal";
 import RecoverPromptModal from "../recovery/RecoverPromptModal";
 import CreatePasswordModal from "../recovery/CreatePasswordModal";
-import { getProfile } from "../api/profile";
 import { getMe, logout as logoutRequest, saveUserPublicKey } from "../api/Auth";
 import { apiFetch } from "../api/client";
 import {
@@ -383,14 +382,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setFreshOAuthSignup(false);
         // Only a Google account without a password can create one here; SSO
         // accounts sign in through their provider only.
-        getProfile()
-          .then((p) => {
-            if (p.auth_provider === "google" && p.has_password === false) {
-              setOfferPassword(true);
+        getMe(getAuthToken())
+          .then((res) => (res.ok ? res.json() : null))
+          .then(
+            (me: { auth_provider?: string; has_password?: boolean } | null) => {
+              if (me?.auth_provider === "google" && me.has_password === false) {
+                setOfferPassword(true);
+              }
             }
-          })
+          )
           .catch((err: unknown) =>
-            log.warn("password offer: profile lookup failed", err)
+            log.warn("password offer: /api/me lookup failed", err)
           );
       }
     } catch (err) {

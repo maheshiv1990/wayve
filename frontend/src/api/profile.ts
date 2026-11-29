@@ -36,6 +36,16 @@ export type ProfileData = {
 export const getProfile = async () =>
   apiFetchJson<ProfileData>("/api/profile", { cacheTtlMs: 30_000 });
 
+// Just the storage numbers, for the banner and bell that run on every page.
+// A `memory_limit_bytes` of zero or less means unlimited.
+export type StorageData = {
+  memory_used_bytes: number;
+  memory_limit_bytes: number;
+};
+
+export const getMyStorage = async () =>
+  apiFetchJson<StorageData>("/api/me/storage", { cacheTtlMs: 30_000 });
+
 export const updateProfile = async (data: {
   first_name: string;
   last_name: string;

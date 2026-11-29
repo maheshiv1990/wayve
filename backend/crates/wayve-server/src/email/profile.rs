@@ -42,6 +42,7 @@ pub async fn get_me(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
     let row = sqlx::query(
         r#"
         SELECT u.id, u.email, u.first_name, u.last_name,
+               u.auth_provider, u.username, (u.password IS NOT NULL) AS has_password,
                u.account_type, u.organization_id, u.recovery_mode, u.theme_json,
                u.avatar_path, u.chat_encrypt_files, u.meeting_alert_minutes,
                o.slug AS organization_slug, o.name AS organization_name,
@@ -69,6 +70,12 @@ pub async fn get_me(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
     // For the initials shown on the user's own avatar when they have no photo.
     let first_name: Option<String> = row.try_get("first_name").ok().flatten();
     let last_name: Option<String> = row.try_get("last_name").ok().flatten();
+    // For the "create a password" offer to a Google signup that has none yet.
+    let auth_provider: String = row
+        .try_get("auth_provider")
+        .unwrap_or_else(|_| "local".to_string());
+    let has_password: bool = row.try_get("has_password").unwrap_or(true);
+    let username: Option<String> = row.try_get("username").ok().flatten();
     let account_type: String = row.get("account_type");
     let organization_id: Option<i32> = row.try_get("organization_id").ok().flatten();
     let organization_slug: Option<String> = row.try_get("organization_slug").ok().flatten();
@@ -116,6 +123,9 @@ pub async fn get_me(req: HttpRequest, pool: web::Data<PgPool>) -> AppResult {
         "email": email,
         "first_name": first_name,
         "last_name": last_name,
+        "auth_provider": auth_provider,
+        "has_password": has_password,
+        "username": username,
         "account_type": account_type,
         "effective_role": access.role,
         "role_label": access.role_label,
