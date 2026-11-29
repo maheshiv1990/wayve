@@ -25,6 +25,9 @@ struct EmailDetailView: View {
     @State private var translating = false
     @State private var confirmDelete = false
     @State private var actionError: String?
+    /// Remote images and styles stay off until the reader asks for them, so
+    /// opening an email doesn't tell its sender it was read, or from where.
+    @State private var allowRemote = false
     @Environment(\.dismiss) private var dismiss
 
     /// The body as plain text, for quoting, translating and sharing.
@@ -225,7 +228,9 @@ struct EmailDetailView: View {
         let info = UIPrintInfo.printInfo()
         info.jobName = email.displaySubject
         controller.printInfo = info
-        controller.printFormatter = UIMarkupTextPrintFormatter(markupText: header + content)
+        // The same content policy as on screen: printing loads nothing the reader hasn't allowed.
+        controller.printFormatter = UIMarkupTextPrintFormatter(
+            markupText: HTMLView.document(header + content, allowRemote: allowRemote))
         controller.present(animated: true)
     }
 
@@ -316,7 +321,7 @@ struct EmailDetailView: View {
         case .loaded(let text) where text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
             Text("This message has no text.").foregroundStyle(.secondary)
         case .loaded(let text):
-            EmailBodyView(text: text)
+            EmailBodyView(text: text, allowRemote: $allowRemote)
         case .sealed:
             ContentUnavailableView {
                 Label("Encrypted message", systemImage: "lock")
@@ -356,20 +361,38 @@ struct EmailDetailView: View {
     }
 }
 
-/// Renders an email body: HTML in a web view with scripts off (links open in
-/// Safari), plain text as text. Sizes itself to its content so the whole
-/// screen scrolls as one.
+/// Renders an email body: HTML in a locked-down web view (see
+/// `EmailContentPolicy`), plain text as text. Sizes itself to its content so
+/// the whole screen scrolls as one.
 struct EmailBodyView: View {
     let text: String
+    @Binding var allowRemote: Bool
     @State private var height: CGFloat = 200
+    /// A tapped link that opens another app (call, message, …), waiting for the reader to confirm.
+    @State private var pendingLink: URL?
 
     var body: some View {
         if EmailText.isHTML(text) {
-            // The width is passed in so turning the phone re-fits the email.
-            GeometryReader { geo in
-                HTMLView(html: text, width: geo.size.width, height: $height)
+            VStack(alignment: .leading, spacing: 8) {
+                if !allowRemote, EmailContentPolicy.hasRemoteContent(text) { remoteNotice }
+                // The width is passed in so turning the phone re-fits the email.
+                GeometryReader { geo in
+                    HTMLView(html: text, allowRemote: allowRemote, width: geo.size.width,
+                             height: $height, pendingLink: $pendingLink)
+                }
+                .frame(height: height)
             }
-            .frame(height: height)
+            .confirmationDialog(
+                "Open this link?",
+                isPresented: Binding(get: { pendingLink != nil }, set: { if !$0 { pendingLink = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingLink
+            ) { url in
+                Button("Open") { UIApplication.shared.open(url) }
+                Button("Cancel", role: .cancel) {}
+            } message: { url in
+                Text(url.absoluteString)
+            }
         } else {
             Text(text)
                 .font(.body)
@@ -377,16 +400,88 @@ struct EmailBodyView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+
+    private var remoteNotice: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "eye.slash")
+                .foregroundStyle(.secondary)
+            Text("Remote images are hidden. Loading them can tell the sender you opened this email.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Button("Load images") { allowRemote = true }
+                .font(.caption.weight(.semibold))
+        }
+        .padding(10)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// What an email's HTML may do inside the app. Anyone can send an email, so
+/// its body is untrusted: it may show itself and (once the reader allows it)
+/// its remote images, and nothing else. It may not load another page in its
+/// place, send a form, run scripts or open other apps without asking.
+enum EmailContentPolicy {
+    enum Decision: Equatable {
+        /// The email itself.
+        case load
+        /// A tapped web or mail link: opens in Safari or Mail.
+        case open(URL)
+        /// A tapped link that opens another app (tel:, sms:, an app's own
+        /// scheme): only after the reader sees the address and confirms.
+        case confirm(URL)
+        case block
+    }
+
+    static let openSchemes: Set<String> = ["https", "http", "mailto"]
+    /// Never opened from an email, even when tapped.
+    static let blockedSchemes: Set<String> = ["javascript", "vbscript", "data", "file", "blob", "about"]
+
+    static func decide(_ type: WKNavigationType, url: URL?) -> Decision {
+        let scheme = url?.scheme?.lowercased()
+        if type == .linkActivated {
+            guard let url, let scheme else { return .block }
+            if openSchemes.contains(scheme) { return .open(url) }
+            if blockedSchemes.contains(scheme) { return .block }
+            return .confirm(url)
+        }
+        // The app loads the email as about:blank. Any other load the reader
+        // didn't tap (a meta refresh, a form, a frame) would put someone
+        // else's page, such as a fake sign-in, inside the app.
+        return scheme == nil || scheme == "about" ? .load : .block
+    }
+
+    /// The Content-Security-Policy the email page carries. No scripts, no
+    /// network requests, no forms and no `<base>`; inline styles and embedded
+    /// (`data:`) images only, plus HTTPS images, styles and fonts once allowed.
+    static func csp(allowRemote: Bool) -> String {
+        let remote = allowRemote ? " https:" : ""
+        return "default-src 'none'; img-src data:\(remote); style-src 'unsafe-inline'\(remote); "
+            + "font-src data:\(remote); form-action 'none'; base-uri 'none'"
+    }
+
+    /// Whether the email would fetch anything from the internet to show itself
+    /// (an image, a background, a stylesheet), so the "Load images" notice is
+    /// worth showing. Plain links don't count: they load nothing until tapped.
+    static func hasRemoteContent(_ html: String) -> Bool {
+        let pattern = #"(?i)(\b(src|srcset|background|poster)\s*=\s*["']?\s*(https?:)?//)"#
+            + #"|(url\(\s*["']?\s*(https?:)?//)"#
+            + #"|(<link\b[^>]*\bhref\s*=\s*["']?\s*(https?:)?//)"#
+        return html.range(of: pattern, options: .regularExpression) != nil
+    }
 }
 
 struct HTMLView: UIViewRepresentable {
     let html: String
+    /// Whether the email's remote images, styles and fonts may load.
+    var allowRemote = false
     /// The space available; when it changes (the phone turns), the email is
     /// fitted again.
     var width: CGFloat = 0
     @Binding var height: CGFloat
+    @Binding var pendingLink: URL?
 
-    func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
+    func makeCoordinator() -> Coordinator { Coordinator(height: $height, pendingLink: $pendingLink) }
 
     func makeUIView(context: Context) -> WKWebView {
         let view = EmailWebViews.take()
@@ -400,10 +495,11 @@ struct HTMLView: UIViewRepresentable {
 
     func updateUIView(_ view: WKWebView, context: Context) {
         let coordinator = context.coordinator
-        if coordinator.loaded != html {
-            coordinator.loaded = html
+        let page = Coordinator.Loaded(html: html, allowRemote: allowRemote)
+        if coordinator.loaded != page {
+            coordinator.loaded = page
             coordinator.width = width
-            view.loadHTMLString(Self.document(html), baseURL: nil)
+            view.loadHTMLString(Self.document(html, allowRemote: allowRemote), baseURL: nil)
         } else if abs(coordinator.width - width) > 1 {
             coordinator.width = width
             // Let the web view take its new size before measuring.
@@ -414,10 +510,12 @@ struct HTMLView: UIViewRepresentable {
     }
 
     /// Fits the email to the phone's width and follows light/dark mode, without
-    /// overriding the email's own colours where it sets them.
-    static func document(_ html: String) -> String {
+    /// overriding the email's own colours where it sets them. The content
+    /// policy comes first in the page, ahead of anything the email contains.
+    static func document(_ html: String, allowRemote: Bool = false) -> String {
         """
         <!doctype html><html><head>
+        <meta http-equiv="Content-Security-Policy" content="\(EmailContentPolicy.csp(allowRemote: allowRemote))">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="color-scheme" content="light dark">
         <style>
@@ -429,12 +527,19 @@ struct HTMLView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
-        var loaded: String?
+        struct Loaded: Equatable {
+            let html: String
+            let allowRemote: Bool
+        }
+
+        var loaded: Loaded?
         var width: CGFloat = 0
         @Binding var height: CGFloat
+        @Binding var pendingLink: URL?
 
-        init(height: Binding<CGFloat>) {
+        init(height: Binding<CGFloat>, pendingLink: Binding<URL?>) {
             _height = height
+            _pendingLink = pendingLink
         }
 
         /// Fits a wide email to the screen, as Mail and Gmail do: most HTML
@@ -471,25 +576,33 @@ struct HTMLView: UIViewRepresentable {
         func refit(_ webView: WKWebView) { fit(webView) }
 
         private func fit(_ webView: WKWebView) {
-            // Scripts are off for the page, but the app may still evaluate.
-            webView.evaluateJavaScript(Self.fitScript) { [weak self] value, _ in
-                if let h = value as? CGFloat, h > 0 {
+            // Scripts are off for the page, but the app may still evaluate. It
+            // runs in the app's own isolated world, apart from the email's
+            // page and its content policy.
+            webView.evaluateJavaScript(Self.fitScript, in: nil, in: .defaultClient) { [weak self] result in
+                if case .success(let value) = result, let h = value as? CGFloat, h > 0 {
                     DispatchQueue.main.async { self?.height = h }
                 }
             }
         }
 
-        /// The first load is the email itself; any link the reader taps opens
-        /// in Safari rather than inside the app.
+        /// Only the email itself loads in the view; a tapped link opens
+        /// outside the app, and anything else is refused (`EmailContentPolicy`).
         func webView(_ webView: WKWebView,
                      decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            if action.navigationType == .linkActivated, let url = action.request.url {
+            switch EmailContentPolicy.decide(action.navigationType, url: action.request.url) {
+            case .load:
+                decisionHandler(.allow)
+            case .open(let url):
                 UIApplication.shared.open(url)
                 decisionHandler(.cancel)
-                return
+            case .confirm(let url):
+                pendingLink = url
+                decisionHandler(.cancel)
+            case .block:
+                decisionHandler(.cancel)
             }
-            decisionHandler(.allow)
         }
     }
 }
@@ -530,9 +643,12 @@ enum EmailWebViews {
         if spare == nil { spare = view }
     }
 
-    /// Scripts stay off for every email; the app only measures the page.
+    /// Scripts stay off for every email; the app only measures the page. The
+    /// data store is in memory only, so a cookie or cache entry a remote image
+    /// sets is never written to disk and is gone when the app quits.
     private static func make() -> WKWebView {
         let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.dataDetectorTypes = [.link, .phoneNumber]
         let view = WKWebView(frame: .zero, configuration: config)
