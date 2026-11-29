@@ -18,7 +18,6 @@ vi.mock("../../api/github", () => ({
   getGithubAppStatus: connected(false),
 }));
 vi.mock("../../api/gitlab", () => ({ getGitlabConnection: connected(true) }));
-vi.mock("../../api/figma", () => ({ getFigmaConnection: connected(false) }));
 const getSlackConnection = vi.hoisted(() => vi.fn());
 vi.mock("../../api/slack", () => ({ getSlackConnection }));
 const getMcpConnections = vi.hoisted(() => vi.fn());
@@ -41,7 +40,6 @@ it("links each connected service, and only those", async () => {
   expect(gitlab.className).toContain("active");
   expect(jira.className).not.toContain("active");
   expect(screen.queryByRole("link", { name: "GitHub" })).toBeNull();
-  expect(screen.queryByRole("link", { name: "Figma" })).toBeNull();
   // Not an enterprise org, and no MCP rights: neither is even asked about.
   expect(getSlackConnection).not.toHaveBeenCalled();
   expect(getMcpConnections).not.toHaveBeenCalled();

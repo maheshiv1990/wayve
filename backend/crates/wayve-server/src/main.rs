@@ -20,7 +20,6 @@ mod encryption_policy;
 mod error;
 mod external;
 mod feature_access;
-mod figma;
 mod geoip;
 mod github_app;
 mod github_app_webhook;

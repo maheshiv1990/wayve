@@ -3,7 +3,6 @@ import { useSearchParams } from "react-router-dom";
 import { getJiraConnection } from "../api/jira";
 import { useAuth } from "../auth/useAuth";
 import SlackPanel from "./SlackPanel";
-import FigmaPanel from "./FigmaPanel";
 import McpPanel from "./McpPanel";
 import GitLabPanel from "./GitLabPanel";
 import JiraPanel from "../tasks/JiraPanel";
@@ -50,7 +49,6 @@ export default function Integrations() {
     github: githubConnected,
     slack: slackConnected,
     gitlab: gitlabConnected,
-    figma: figmaConnected,
     mcp: mcpConnected,
   } = connected;
   // The one service whose panel is open, in a dialog over the tiles (so it
@@ -69,7 +67,6 @@ export default function Integrations() {
       github: () => setOpenPanel("github"),
       slack: () => setOpenPanel("slack"),
       gitlab: () => setOpenPanel("gitlab"),
-      figma: () => setOpenPanel("figma"),
       mcp: () => setOpenPanel("mcp"),
     };
     if (requestedService) openers[requestedService as IntegrationKey]?.();
@@ -116,12 +113,6 @@ export default function Integrations() {
         "Connect GitLab (cloud or self-hosted) and import your assigned issues into Tasks.",
       status: gitlabConnected ? "enabled" : "available",
       onClick: () => setOpenPanel("gitlab"),
-    },
-    figma: {
-      description:
-        "Attach designs to tickets and user stories \u2014 paste a Figma link and it shows as a titled, thumbnailed reference.",
-      status: figmaConnected ? "enabled" : "available",
-      onClick: () => setOpenPanel("figma"),
     },
     mcp: {
       description:
@@ -208,7 +199,6 @@ export default function Integrations() {
       body: <GitHubPanel onChange={(value) => setConnected("github", value)} />,
     },
     ...(isEnterprise && { slack: { title: "Slack", body: <SlackPanel /> } }),
-    figma: { title: "Figma", body: <FigmaPanel /> },
     ...(canManageMcp && { mcp: { title: "Connect MCP", body: <McpPanel /> } }),
     gitlab: { title: "GitLab", body: <GitLabPanel /> },
   };

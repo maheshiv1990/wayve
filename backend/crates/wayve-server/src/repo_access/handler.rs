@@ -453,7 +453,13 @@ pub async fn set_access(
         return Err(AppError::bad_request("cannot grant admin from here"));
     }
 
-    let (user_id, login) = resolve_target(pool, body.user_id, body.github_login.as_deref()).await?;
+    let (user_id, login) = resolve_target(
+        pool,
+        admin.project,
+        body.user_id,
+        body.github_login.as_deref(),
+    )
+    .await?;
     if user_id.is_none() && login.is_none() {
         return Err(AppError::bad_request("provide user_id or github_login"));
     }
@@ -550,7 +556,8 @@ pub async fn remove_access(
     if !admin.can_manage {
         return Err(AppError::Forbidden);
     }
-    let (user_id, login) = resolve_target(pool, q.user_id, q.login.as_deref()).await?;
+    let (user_id, login) =
+        resolve_target(pool, admin.project, q.user_id, q.login.as_deref()).await?;
     if user_id.is_none() && login.is_none() {
         return Err(AppError::bad_request("provide user_id or login"));
     }
@@ -603,14 +610,53 @@ pub async fn remove_access(
     }))
 }
 
+/// Whether `target` belongs to the tenant the caller manages this repo through
+/// (CASA 3.1.2): a member of the caller's organization, a platform member for
+/// platform staff, or the personal account itself. A grant row is only ever
+/// written or deleted for such a user.
+async fn target_in_scope(
+    pool: &PgPool,
+    scope: ProjectScope,
+    target: i32,
+) -> Result<bool, AppError> {
+    let in_scope = match scope {
+        ProjectScope::Organization(org_id) => {
+            sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND organization_id = $2)",
+            )
+            .bind(target)
+            .bind(org_id)
+            .fetch_one(pool)
+            .await?
+        }
+        ProjectScope::Any => {
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM platform_members WHERE user_id = $1)")
+                .bind(target)
+                .fetch_one(pool)
+                .await?
+        }
+        ProjectScope::Personal(owner_id) => target == owner_id,
+    };
+    Ok(in_scope)
+}
+
 /// Fill in the missing half of `(user_id, login)`. Either side may stay `None`,
 /// for an unconnected member or a GitHub-only collaborator.
+///
+/// The user id is tenant-checked with [`target_in_scope`]: an explicit
+/// `user_id` from another tenant is refused as not found, and a login that maps
+/// to another tenant's user is handled as a GitHub-only collaborator, so no
+/// grant row of theirs is touched.
 async fn resolve_target(
     pool: &PgPool,
+    scope: ProjectScope,
     user_id: Option<i32>,
     login: Option<&str>,
 ) -> Result<(Option<i32>, Option<String>), AppError> {
     if let Some(uid) = user_id {
+        if !target_in_scope(pool, scope, uid).await? {
+            return Err(AppError::NotFound("user"));
+        }
         let l: Option<String> =
             sqlx::query_scalar("SELECT github_login FROM github_accounts WHERE user_id = $1")
                 .bind(uid)
@@ -620,12 +666,16 @@ async fn resolve_target(
         return Ok((Some(uid), l.or_else(|| login.map(str::to_string))));
     }
     if let Some(l) = login {
-        let uid: Option<i32> = sqlx::query_scalar(
+        let mapped: Option<i32> = sqlx::query_scalar(
             "SELECT user_id FROM github_accounts WHERE LOWER(github_login) = LOWER($1)",
         )
         .bind(l)
         .fetch_optional(pool)
         .await?;
+        let uid = match mapped {
+            Some(uid) if target_in_scope(pool, scope, uid).await? => Some(uid),
+            _ => None,
+        };
         return Ok((uid, Some(l.to_string())));
     }
     Ok((None, None))

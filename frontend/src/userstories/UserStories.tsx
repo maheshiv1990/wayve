@@ -27,15 +27,10 @@ const USER_STORIES_CONFIG: TasksConfig = {
     deleteAttachment: deleteStoryAttachment,
     downloadAttachment: downloadStoryAttachment,
   },
-  // The Design (Figma) section is off here by choice — stories carry the
-  // narrative, and the design lives on the ticket that implements it; the
-  // story_figma_links table and its endpoints stay, so turning this back on
-  // restores any links already attached.
   features: {
     attachments: true,
     statusSummary: true,
     reviewer: true,
-    figmaLinks: false,
     storyKeys: true,
     largeText: true,
     rowSelect: true,

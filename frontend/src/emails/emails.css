@@ -308,7 +308,7 @@
 
 /* Narrow visible bar with a centered "grip pill" so users can tell at
    a glance it's drag-resizable. The pill is subtle by default and
-   pops on hover — same convention VS Code / Notion / Figma use. */
+   pops on hover — same convention VS Code and Notion use. */
 .email-sidebar-resizer,
 .email-list-resizer {
   flex: 0 0 4px;

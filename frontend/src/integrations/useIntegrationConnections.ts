@@ -3,7 +3,6 @@ import { getJiraConnection } from "../api/jira";
 import { getGithubAppStatus, getGithubConnection } from "../api/github";
 import { getGitlabConnection } from "../api/gitlab";
 import { getSlackConnection } from "../api/slack";
-import { getFigmaConnection } from "../api/figma";
 import { getMcpConnections } from "../api/mcp";
 import { getAccounts } from "../api/email";
 import { type EmailAccount } from "../emails/types";
@@ -22,7 +21,6 @@ const NONE: IntegrationConnections = {
   github: false,
   slack: false,
   gitlab: false,
-  figma: false,
   mcp: false,
 };
 
@@ -70,11 +68,6 @@ export function useIntegrationConnections(viewer: IntegrationViewer) {
     probe(
       "gitlab",
       getGitlabConnection().then((s) => s.connected)
-    );
-    // Per-user, so every account probes it.
-    probe(
-      "figma",
-      getFigmaConnection().then((s) => s.connected)
     );
     // The accounts summary doesn't expose the provider, so "connected" here
     // just means the user owns at least one mailbox.
