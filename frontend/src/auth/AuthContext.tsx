@@ -29,6 +29,7 @@ import {
 import { takeBootMe } from "./bootMe";
 import { getApiBase } from "../config/env";
 import { useIdleLogout } from "./useIdleLogout";
+import { clearUserStorage, clearUserWebStorage } from "./clearUserStorage";
 import { getFontConfig } from "../api/platformUi";
 import {
   applyPlatformFont,
@@ -639,8 +640,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       forgetOpenRepo();
       forgetAiConversation();
       forgetDeviceTheme();
+      // Tabs, calendars, the org domain token, reminder ids and the org master
+      // key (CASA 6.6.1): an expired session is a signed-out browser too.
+      void clearUserStorage();
+      // The private key that decrypts mail goes too: a timed-out session on a
+      // shared device must not leave it behind. The next sign-in unlocks it
+      // again, as it does after a logout.
+      void clearKeys();
       setUser(null);
       setNeedsRecovery(false);
+      // No reload follows here, so the protected pages unmount after this
+      // handler and may save tabs or calendars once more; sweep again after.
+      window.setTimeout(clearUserWebStorage, 0);
     };
     window.addEventListener("rwayve:session-expired", onExpired);
     return () =>
@@ -662,11 +673,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Drop the cached per-user font so the next user starts from the platform
     // default rather than this one's resolved font.
     clearFontCache();
-    // An explicit logout means "I am leaving this machine", so wipe the cached
-    // E2E keys and don't leave the private key in IndexedDB on a shared device.
-    // Session-expiry deliberately does NOT do this, so re-login stays
-    // prompt-free.
-    void clearKeys();
+    // Wipe the cached E2E keys so the private key doesn't stay in IndexedDB on
+    // a shared device. Session expiry does the same.
+    const keysWiped = clearKeys();
+    // Everything else this user left in the browser: tabs, calendars, the org
+    // domain token, reminder ids and the org master key (CASA 6.6.1).
+    const storageWiped = clearUserStorage();
     setNeedsRecovery(false);
     if (reason === "idle") {
       try {
@@ -683,13 +695,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // cookie-clearing Set-Cookie: aborting it mid-flight leaves a stale auth
     // cookie that re-authenticates the user on the next page load. The 2s cap
     // stops a dead backend from hanging the UI.
-    const logoutDone = logoutRequest().catch((err) =>
-      log.error("logout request failed", err)
-    );
+    // The IndexedDB wipes are awaited too, so the reload can't cut them short.
+    const logoutDone = Promise.all([
+      logoutRequest().catch((err) => log.error("logout request failed", err)),
+      keysWiped,
+      storageWiped,
+    ]);
     const timeout = new Promise<void>((resolve) =>
       window.setTimeout(resolve, 2000)
     );
     void Promise.race([logoutDone, timeout]).finally(() => {
+      // The page stayed mounted while the request was in flight and may have
+      // saved tabs or calendars again; sweep once more before leaving.
+      clearUserWebStorage();
       // Hard-nav so all in-memory state is reset. The desktop shell has no
       // marketing landing page, so it goes to /login; the browser lands on the
       // public home. An idle timeout also goes straight to /login.

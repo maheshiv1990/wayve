@@ -89,3 +89,21 @@ export async function clearOrgPrivateKey(
   const db = await openDB();
   return del(db, orgPrivateKeyId(orgId, userId));
 }
+
+// Wipe every cached org private key, for all orgs and users. Called on logout
+// so the org master key doesn't stay on a shared device (CASA 6.6.1). A wipe
+// error must not block logout.
+export async function clearOrgKeys(): Promise<void> {
+  try {
+    // casa-allow: browser-storage -- opens the store only to clear it; this is the logout wipe, called from auth/clearUserStorage.ts
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // IndexedDB unavailable or blocked: nothing was cached there to clear.
+  }
+}
