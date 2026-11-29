@@ -10,7 +10,5 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
 // Mounted under `/api`, separately from `routes`, which mounts the WS at the
 // root, so these endpoints get the standard middleware chain.
 pub fn api_routes(cfg: &mut web::ServiceConfig) {
-    // `/call/credentials` is canonical; `/turn/credentials` is the legacy alias.
-    cfg.route("/call/credentials", web::get().to(turn::turn_credentials))
-        .route("/turn/credentials", web::get().to(turn::turn_credentials));
+    cfg.route("/call/credentials", web::get().to(turn::turn_credentials));
 }

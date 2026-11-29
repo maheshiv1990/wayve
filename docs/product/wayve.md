@@ -341,7 +341,7 @@ Files: [backend/src/ai/](backend/src/ai/) + frontend
 - Signalling: WebSocket `/ws/call`, JWT-authenticated.
 - Cross-scope calls rejected (`CallerScope` enum gates the signalling
   receive path, not just the contacts list).
-- TURN: `GET /api/turn/credentials` proxies short-lived Cloudflare TURN
+- TURN: `GET /api/call/credentials` proxies short-lived Cloudflare TURN
   credentials. Falls back to STUN-only with a 503 if Cloudflare creds
   aren't configured.
 - ICE candidate JSON is `#[serde(rename_all = "camelCase")]` — important
