@@ -24,7 +24,9 @@
 //! constraint changes, GRANTs). Only the `message` is copied: a line's
 //! `detail`, `statement` and `hint` can carry row values, so they never reach
 //! the table (CASA 6.5.1), and pgaudit logs no bind parameters. A role
-//! change's `PASSWORD '...'` literal is redacted from the message.
+//! change's `PASSWORD` literal is redacted from the message, and a data read
+//! or write (pgaudit READ / WRITE / FUNCTION, logged for people's sessions)
+//! keeps its class, command and object but not its statement text.
 //!
 //! How far each file has been read is kept in `db_server_log_cursor`, and a line
 //! is identified by Postgres' own `(session_id, line_num)`, so a restart or a
@@ -153,7 +155,7 @@ pub(crate) fn parse_line(line: &str, app_user: Option<&str>) -> Option<ServerLog
             .get("pid")
             .and_then(Value::as_i64)
             .and_then(|pid| i32::try_from(pid).ok()),
-        message: redact_passwords(message)
+        message: drop_data_statement(redact_passwords(message))
             .chars()
             .take(MAX_MESSAGE_CHARS)
             .collect(),
@@ -227,7 +229,9 @@ fn is_boot_schema_check(message: &str) -> bool {
 /// `CREATE / ALTER ROLE ... PASSWORD 'plain'` would otherwise keep a password
 /// (or a SCRAM verifier) in the table for its whole retention (CASA 6.5.1).
 /// Matches the keyword in any case, with any whitespace before the literal,
-/// and handles `''` inside it. An unterminated literal is cut at the end.
+/// and every literal form Postgres takes there: `'...'` (with `''`),
+/// `E'...'` (with backslash escapes) and `$tag$...$tag$`. An unterminated
+/// literal is cut at the end of the message.
 pub(crate) fn redact_passwords(message: &str) -> String {
     const KEYWORD: &str = "PASSWORD";
     const REDACTED: &str = "'<redacted>'";
@@ -252,28 +256,9 @@ pub(crate) fn redact_passwords(message: &str) -> String {
         while quote < bytes.len() && bytes[quote].is_ascii_whitespace() {
             quote += 1;
         }
-        if quote >= bytes.len() || bytes[quote] != b'\'' {
+        let Some(end) = literal_end(bytes, quote) else {
             continue;
-        }
-        // Find the closing quote; `''` is an escaped quote inside the literal.
-        let mut end = quote + 1;
-        loop {
-            match bytes[end..].iter().position(|&b| b == b'\'') {
-                Some(offset) => {
-                    let at = end + offset;
-                    if bytes.get(at + 1) == Some(&b'\'') {
-                        end = at + 2;
-                        continue;
-                    }
-                    end = at + 1;
-                    break;
-                }
-                None => {
-                    end = bytes.len();
-                    break;
-                }
-            }
-        }
+        };
         out.push_str(&message[copied..quote]);
         out.push_str(REDACTED);
         copied = end;
@@ -284,6 +269,86 @@ pub(crate) fn redact_passwords(message: &str) -> String {
     }
     out.push_str(&message[copied..]);
     out
+}
+
+/// Where the string literal starting at `at` ends (one past its last byte), or
+/// `None` when no literal starts there. An unterminated one runs to the end.
+fn literal_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let first = *bytes.get(at)?;
+    // E'...': backslash escapes as well as ''.
+    if matches!(first, b'E' | b'e') && bytes.get(at + 1) == Some(&b'\'') {
+        let mut i = at + 2;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\\' => i += 2,
+                b'\'' if bytes.get(i + 1) == Some(&b'\'') => i += 2,
+                b'\'' => return Some(i + 1),
+                _ => i += 1,
+            }
+        }
+        return Some(bytes.len());
+    }
+    if first == b'\'' {
+        let mut i = at + 1;
+        while i < bytes.len() {
+            if bytes[i] == b'\'' {
+                if bytes.get(i + 1) == Some(&b'\'') {
+                    i += 2;
+                    continue;
+                }
+                return Some(i + 1);
+            }
+            i += 1;
+        }
+        return Some(bytes.len());
+    }
+    // $tag$...$tag$ (the tag may be empty).
+    if first == b'$' {
+        let tag_len = bytes[at + 1..].iter().position(|&b| b == b'$')?;
+        if !bytes[at + 1..at + 1 + tag_len]
+            .iter()
+            .all(|&b| is_word_byte(b))
+        {
+            return None;
+        }
+        let tag = &bytes[at..at + tag_len + 2];
+        let body = at + tag.len();
+        return Some(
+            bytes[body..]
+                .windows(tag.len())
+                .position(|w| w == tag)
+                .map_or(bytes.len(), |offset| body + offset + tag.len()),
+        );
+    }
+    None
+}
+
+/// pgaudit audit classes whose statement text can carry row values (literals in
+/// a `WHERE`, `INSERT` or function call). People's sessions log every
+/// statement, so for these only the class, command and object are kept; the
+/// full line stays in the server's own log file on the box.
+const DATA_CLASSES: [&str; 3] = ["READ", "WRITE", "FUNCTION"];
+
+/// An `AUDIT:` line for a data read or write, without its statement text:
+/// `AUDIT: SESSION,<id>,<sub>,<class>,<command>,<type>,<object>,<statement not kept>`.
+/// Any other line is returned unchanged.
+pub(crate) fn drop_data_statement(message: String) -> String {
+    let Some(rest) = message.strip_prefix("AUDIT: SESSION,") else {
+        return message;
+    };
+    let fields: Vec<&str> = rest.splitn(7, ',').collect();
+    let [id, sub, class, command, object_type, object, _] = fields.as_slice() else {
+        return message;
+    };
+    if !DATA_CLASSES.contains(class) {
+        return message;
+    }
+    // A quoted object name may hold a comma, so the split can't be trusted
+    // past it; leave the name out rather than keep part of the statement.
+    let object = if object.starts_with('"') { "" } else { object };
+    format!(
+        "AUDIT: SESSION,{id},{sub},{class},{command},{object_type},{object},<statement not kept>"
+    )
 }
 
 fn is_word_byte(byte: u8) -> bool {
@@ -788,5 +853,51 @@ mod tests {
             parsed.message
         );
         assert!(parsed.message.contains("PASSWORD '<redacted>'"));
+    }
+
+    #[test]
+    fn redacts_every_literal_form_after_password() {
+        assert_eq!(
+            redact_passwords(r"ALTER ROLE a PASSWORD E'x\'y''z' VALID UNTIL 'infinity'"),
+            "ALTER ROLE a PASSWORD '<redacted>' VALID UNTIL 'infinity'"
+        );
+        assert_eq!(
+            redact_passwords("ALTER ROLE a PASSWORD $$se'cret$$ LOGIN"),
+            "ALTER ROLE a PASSWORD '<redacted>' LOGIN"
+        );
+        assert_eq!(
+            redact_passwords("ALTER ROLE a PASSWORD $pw$s$ecret$pw$"),
+            "ALTER ROLE a PASSWORD '<redacted>'"
+        );
+        // Unterminated dollar quote: the rest goes.
+        assert_eq!(
+            redact_passwords("ALTER ROLE a PASSWORD $q$open"),
+            "ALTER ROLE a PASSWORD '<redacted>'"
+        );
+    }
+
+    #[test]
+    fn data_reads_and_writes_keep_no_statement_text() {
+        let read = "AUDIT: SESSION,3,1,READ,SELECT,TABLE,public.users,\"SELECT * FROM users WHERE email = 'a@b.c'\",<not logged>";
+        assert_eq!(
+            drop_data_statement(read.to_owned()),
+            "AUDIT: SESSION,3,1,READ,SELECT,TABLE,public.users,<statement not kept>"
+        );
+        let write = "AUDIT: SESSION,4,1,WRITE,UPDATE,TABLE,public.notes,UPDATE notes SET title = 'x',<not logged>";
+        assert!(
+            drop_data_statement(write.to_owned()).ends_with("public.notes,<statement not kept>")
+        );
+        let quoted = "AUDIT: SESSION,5,1,WRITE,INSERT,TABLE,\"public.a,b\",INSERT INTO \"a,b\" VALUES ('v'),<not logged>";
+        assert_eq!(
+            drop_data_statement(quoted.to_owned()),
+            "AUDIT: SESSION,5,1,WRITE,INSERT,TABLE,,<statement not kept>"
+        );
+        // DDL and role changes keep their statement.
+        let ddl = "AUDIT: SESSION,1,1,DDL,CREATE TABLE,TABLE,public.t,CREATE TABLE t (id int),<not logged>";
+        assert_eq!(drop_data_statement(ddl.to_owned()), ddl);
+        assert_eq!(
+            drop_data_statement("connection authorized".to_owned()),
+            "connection authorized"
+        );
     }
 }
