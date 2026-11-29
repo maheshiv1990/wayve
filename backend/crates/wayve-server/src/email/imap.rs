@@ -15,6 +15,7 @@ use futures::TryStreamExt;
 use lettre::message::Message;
 use lettre::message::header::ContentType;
 use lettre::transport::smtp::authentication::Credentials;
+use lettre::transport::smtp::client::{Tls, TlsParameters};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 use mail_parser::MessageParser;
 use once_cell::sync::Lazy;
@@ -87,10 +88,17 @@ async fn connect_and_login(
     email: &str,
     password: &str,
 ) -> anyhow::Result<ImapSession> {
+    // The host is user-supplied: refuse internal addresses, and connect to the
+    // addresses that were checked, not to the name again
+    // (`wayve_security::outbound`, CASA 5.1.5).
+    let addrs = wayve_security::outbound::resolve_host(host, port)
+        .await
+        .map_err(|e| anyhow!("imap host refused: {e}"))?;
+
     let connector = TlsConnector::from(RUSTLS_CONFIG.clone());
     let server_name = ServerName::try_from(host.to_string()).context("invalid IMAP host name")?;
 
-    let tcp = timeout(IMAP_TIMEOUT, TcpStream::connect((host, port)))
+    let tcp = timeout(IMAP_TIMEOUT, TcpStream::connect(addrs.as_slice()))
         .await
         .map_err(|_| anyhow!("imap connect timed out"))?
         .context("imap connect")?;
@@ -314,18 +322,36 @@ pub async fn send_via_imap(
         }
     };
 
-    let creds = Credentials::new(from_email.to_string(), password.to_string());
-    let builder = match security {
-        MailSecurity::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(smtp_host),
-        MailSecurity::Ssl => AsyncSmtpTransport::<Tokio1Executor>::relay(smtp_host),
+    // The host is user-supplied: refuse internal addresses, then connect to the
+    // address that was checked while TLS still verifies the host name
+    // (`wayve_security::outbound`, CASA 5.1.5).
+    let addr = match wayve_security::outbound::resolve_host(smtp_host, smtp_port).await {
+        Ok(addrs) => addrs.into_iter().next(),
+        Err(e) => {
+            warn!(target: "send", error = %e, "smtp host refused");
+            None
+        }
     };
-    let mailer = match builder {
-        Ok(b) => b.port(smtp_port).credentials(creds).build(),
+    let Some(addr) = addr else {
+        return HttpResponse::BadRequest()
+            .json(serde_json::json!({ "error": "The SMTP server address is not allowed" }));
+    };
+    let tls = match TlsParameters::new(smtp_host.to_string()) {
+        Ok(params) => match security {
+            MailSecurity::StartTls => Tls::Required(params),
+            MailSecurity::Ssl => Tls::Wrapper(params),
+        },
         Err(e) => {
             return HttpResponse::InternalServerError()
                 .json(serde_json::json!({ "error": format!("smtp setup failed: {e}") }));
         }
     };
+    let creds = Credentials::new(from_email.to_string(), password.to_string());
+    let mailer = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(addr.ip().to_string())
+        .port(smtp_port)
+        .tls(tls)
+        .credentials(creds)
+        .build();
 
     match mailer.send(message).await {
         Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "status": "sent" })),

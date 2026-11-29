@@ -19,11 +19,23 @@ use sqlx::{PgPool, Row};
 use std::time::Duration;
 use tracing::warn;
 
-static SIEM_CLIENT: Lazy<Client> = Lazy::new(|| {
+/// For the operator's own `SIEM_WEBHOOK_URL`, which may be a collector inside
+/// our network. Never used for an address a user configured.
+static SIEM_ENV_CLIENT: Lazy<Client> = Lazy::new(|| {
     Client::builder()
         .timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
-        .unwrap_or_else(|_| Client::new())
+        .unwrap_or_else(|e| panic!("SIEM HTTP client build failed: {e}"))
+});
+
+/// For a SIEM endpoint saved through the API: guarded against internal
+/// addresses and redirects (`crate::outbound`, CASA 5.1.5).
+static SIEM_USER_CLIENT: Lazy<Client> = Lazy::new(|| {
+    crate::outbound::client_builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap_or_else(|e| panic!("SIEM HTTP client build failed: {e}"))
 });
 
 /// Generate a cryptographically-random API key: `wv_sk_` + 48 hex chars
@@ -355,6 +367,8 @@ struct SiemAuditEvent<'a> {
 struct SiemTarget {
     webhook_url: String,
     webhook_token: Option<String>,
+    /// Saved by a user through the API, as opposed to the operator's env.
+    user_supplied: bool,
 }
 
 /// Append one row to the API-key audit log (best-effort — never blocks or
@@ -408,7 +422,18 @@ async fn forward_audit_to_siem(
         created_at,
     };
 
-    let mut request = SIEM_CLIENT.post(target.webhook_url).json(&event);
+    let client: &Client = if target.user_supplied {
+        // The bearer token goes with the request, so the address is checked
+        // again here, not only when it was saved.
+        if let Err(error) = crate::outbound::parse_public_url(&target.webhook_url) {
+            warn!(target: "auth", audit_id, %error, "siem audit webhook address refused");
+            return;
+        }
+        &SIEM_USER_CLIENT
+    } else {
+        &SIEM_ENV_CLIENT
+    };
+    let mut request = client.post(target.webhook_url).json(&event);
     if let Some(token) = target.webhook_token {
         request = request.bearer_auth(token);
     }
@@ -464,6 +489,7 @@ async fn load_siem_target(pool: &PgPool, user_id: Option<i32>) -> Option<SiemTar
             return Some(SiemTarget {
                 webhook_url,
                 webhook_token: token,
+                user_supplied: true,
             });
         }
     }
@@ -472,6 +498,7 @@ async fn load_siem_target(pool: &PgPool, user_id: Option<i32>) -> Option<SiemTar
     env.webhook_url.map(|webhook_url| SiemTarget {
         webhook_url,
         webhook_token: env.webhook_token,
+        user_supplied: false,
     })
 }
 

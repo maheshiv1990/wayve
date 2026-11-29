@@ -11,7 +11,8 @@ actix-web.workspace = true
 
 # password.rs hashes off the async runtime via spawn_blocking; thiserror
 # is for the local PasswordError enum.
-tokio.workspace = true
+# `net` is for outbound.rs, which resolves host names itself (SSRF guard).
+tokio = { workspace = true, features = ["net"] }
 thiserror.workspace = true
 
 # Database — rbac.rs and api_key.rs query Postgres for role/scope and

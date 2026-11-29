@@ -117,9 +117,11 @@ fn extract_domain(email: &str) -> Option<String> {
 #[allow(clippy::result_large_err)]
 fn validate_input(input: &SsoConfigInput, secret_required: bool) -> Result<(), HttpResponse> {
     let issuer = input.issuer_url.trim();
-    if !(issuer.starts_with("https://") || issuer.starts_with("http://localhost")) {
+    // The server fetches the discovery document, keys and token from this
+    // address (`wayve_security::outbound`, CASA 5.1.5).
+    if wayve_security::outbound::parse_public_url(issuer).is_err() {
         return Err(HttpResponse::BadRequest().json(serde_json::json!({
-            "message": "issuer_url must be https:// (http://localhost is allowed for dev)"
+            "message": "issuer_url must be an https:// URL on a public host"
         })));
     }
     if input.client_id.trim().is_empty() {

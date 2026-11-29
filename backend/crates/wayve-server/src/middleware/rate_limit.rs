@@ -75,6 +75,14 @@ fn auth_limit_rule(method: &str, path: &str) -> Option<LimitRule> {
             max_requests: 5,
             window_secs: 900,
         }),
+        // Each call tries a password against a mail server the caller names,
+        // from our address (CASA 1.1.1). Setting up a mailbox takes a few tries.
+        "/api/email-providers/imap/test-login" | "/api/email-providers/imap/connect" => {
+            Some(LimitRule {
+                max_requests: 10,
+                window_secs: 300,
+            })
+        }
         // Anonymous visit beacon: generous, but bounded to deter abuse.
         "/api/visits" => Some(LimitRule {
             max_requests: 120,
@@ -272,6 +280,8 @@ mod tests {
         assert!(auth_limit_rule("POST", "/api/forgot-password").is_some());
         assert!(auth_limit_rule("POST", "/api/register-business").is_some());
         assert!(auth_limit_rule("POST", "/api/resend-verification").is_some());
+        assert!(auth_limit_rule("POST", "/api/email-providers/imap/test-login").is_some());
+        assert!(auth_limit_rule("POST", "/api/email-providers/imap/connect").is_some());
         assert!(auth_limit_rule("GET", "/api/login").is_none());
         let recover = auth_limit_rule("POST", "/api/auth/recover-with-mnemonic")
             .unwrap_or_else(|| panic!("recover-with-mnemonic must be limited"));

@@ -100,11 +100,11 @@ pub async fn connect(
             "base_url, email, and api_token are required",
         ));
     }
-    if !base_url.starts_with("http://") && !base_url.starts_with("https://") {
-        return Err(AppError::bad_request(
-            "base_url must start with http:// or https://",
-        ));
-    }
+    // Fetched from inside our network with the user's token attached: https to
+    // a public host only (`wayve_security::outbound`, CASA 5.1.5, 4.1.1).
+    wayve_security::outbound::check_url(&base_url)
+        .await
+        .map_err(|e| AppError::bad_request(format!("base_url refused: {e}")))?;
 
     // Validating before storing means a bad token fails fast.
     let probe = JiraConnection {

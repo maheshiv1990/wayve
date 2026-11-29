@@ -86,18 +86,14 @@ pub struct CreateWebhookInput {
     pub org_wide: bool,
 }
 
-fn validate_url(url: &str) -> std::result::Result<(), AppError> {
-    // Production requires https. The plain-http exceptions exist only so a dev
-    // stack can reach the host from inside docker-compose.
-    let dev_ok = url.starts_with("http://localhost")
-        || url.starts_with("http://127.0.0.1")
-        || url.starts_with("http://host.docker.internal");
-    if !(url.starts_with("https://") || dev_ok) {
-        return Err(AppError::BadRequest(
-            "Webhook URL must use https:// (localhost / 127.0.0.1 / host.docker.internal permitted for development)".into(),
-        ));
-    }
-    Ok(())
+/// The URL is fetched from inside our network, so it must be https to a public
+/// host (`wayve_security::outbound`, CASA 5.1.5). The dispatcher checks again
+/// on every delivery.
+async fn validate_url(url: &str) -> std::result::Result<(), AppError> {
+    wayve_security::outbound::check_url(url)
+        .await
+        .map(|_| ())
+        .map_err(|e| AppError::BadRequest(format!("Webhook URL refused: {e}")))
 }
 
 fn validate_events(events: &[String]) -> std::result::Result<(), AppError> {
@@ -140,7 +136,7 @@ pub async fn create_webhook(
     data: web::Json<CreateWebhookInput>,
 ) -> AppResult {
     let user_id = get_user_id_from_request(&req).ok_or(AppError::Unauthorized)?;
-    validate_url(&data.url)?;
+    validate_url(&data.url).await?;
     validate_events(&data.events)?;
 
     let org_id = user_org(pool.get_ref(), user_id).await?;
@@ -203,7 +199,7 @@ pub async fn update_webhook(
     let id = path.into_inner();
 
     if let Some(url) = &data.url {
-        validate_url(url)?;
+        validate_url(url).await?;
     }
     if let Some(events) = &data.events {
         validate_events(events)?;

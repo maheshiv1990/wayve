@@ -11,6 +11,7 @@ Before writing or committing any change:
 - Do not introduce a violation, even when asked for a quick fix. If the request cannot be met without one, stop and tell the user which requirement it breaks and offer a compliant alternative.
 - Never weaken an existing control to make something work: no longer JWT lifetime, no disabled TLS verification, no auth bypass, no plaintext fallback, no new credential in a URL, no secret in a log.
 - A dependency change requires `cargo audit` + `cargo deny check` (backend) or `npm audit --audit-level=high` (frontend) to pass.
+- An address a user supplies and the server then fetches (URL or mail host) must go through `wayve_security::outbound`: `check_url` when it is saved, `parse_public_url` before every request, and a client from `outbound::client()` / `client_builder()` (or `resolve_host` for raw TCP). Never `reqwest::Client::new()` or a prefix test for such an address (5.1.5).
 - If you notice existing code that violates a requirement, report it and add it to the "Known gaps" table in that file. Do not silently leave it.
 - State in the commit or PR description which CASA rows were checked when the change touches auth, sessions, access control, crypto, input handling, uploads, logging or dependencies.
 

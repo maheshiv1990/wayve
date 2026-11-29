@@ -45,11 +45,10 @@ const _: () = assert!(CLAIM_LEASE.as_secs() > CLAIM_BATCH as u64 * REQUEST_TIMEO
 /// Spawn the delivery worker. Returns immediately; the loop runs forever in a
 /// tokio task.
 pub async fn spawn_dispatcher(pool: PgPool) {
-    let client = match reqwest::Client::builder()
+    // The guarded client never follows a redirect and refuses a host that
+    // resolves to an internal address (`wayve_security::outbound`, CASA 5.1.5).
+    let client = match wayve_security::outbound::client_builder()
         .timeout(REQUEST_TIMEOUT)
-        // A correct webhook receiver never 3xxes, and following redirects would
-        // let a misconfigured endpoint pull us into someone else's network.
-        .redirect(reqwest::redirect::Policy::none())
         .build()
     {
         Ok(c) => c,
@@ -186,6 +185,13 @@ async fn deliver(pool: &PgPool, client: &reqwest::Client, job: DeliveryJob<'_>) 
             return;
         }
     };
+    // Endpoints saved before the guard existed, or edited in the database, get
+    // the same check as a new one. Retrying cannot make the address acceptable.
+    if let Err(e) = wayve_security::outbound::parse_public_url(job.url) {
+        warn!(target: "webhook", endpoint_id = job.endpoint_id, error = %e, "webhook address refused");
+        mark_abandoned(pool, job.delivery_id, 0, &format!("address refused: {e}")).await;
+        return;
+    }
     let timestamp = Utc::now().timestamp();
     let signature = sign_body(job.secret, timestamp, &body);
 
@@ -254,6 +260,27 @@ async fn deliver(pool: &PgPool, client: &reqwest::Client, job: DeliveryJob<'_>) 
             .await;
         }
     }
+}
+
+/// Run one delivery attempt against `url`, for tests of the address guard.
+#[cfg(test)]
+pub(crate) async fn deliver_for_test(pool: &PgPool, delivery_id: i64, endpoint_id: i32, url: &str) {
+    let client = wayve_security::outbound::client_builder()
+        .timeout(Duration::from_secs(2))
+        .build()
+        .unwrap_or_else(|e| panic!("client build: {e}"));
+    let payload = serde_json::json!({ "type": "wayve.ping" });
+    let job = DeliveryJob {
+        delivery_id,
+        endpoint_id,
+        event_id: "evt_test",
+        event_type: "wayve.ping",
+        payload: &payload,
+        attempt_count: 0,
+        url,
+        secret: "whsec_test",
+    };
+    deliver(pool, &client, job).await;
 }
 
 fn sign_body(secret: &str, timestamp: i64, body: &[u8]) -> String {

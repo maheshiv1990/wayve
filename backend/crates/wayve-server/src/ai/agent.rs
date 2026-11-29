@@ -22,15 +22,15 @@ const MAX_TOOL_OUTPUT: usize = 8000;
 /// Output token cap for providers that require one (Anthropic).
 const MAX_OUTPUT_TOKENS: u32 = 2048;
 
-/// Dedicated outbound client for AI providers: redirects OFF so a custom
-/// `base_url` can't 302 us onto an internal address, with LLM-friendly timeouts.
+/// Dedicated guarded client for AI providers (`wayve_security::outbound`): a
+/// custom `base_url` can neither 302 us onto an internal address nor resolve to
+/// one. LLM-friendly timeouts.
 static AI_HTTP_CLIENT: Lazy<Client> = Lazy::new(|| {
-    Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
+    wayve_security::outbound::client_builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(120))
         .build()
-        .unwrap()
+        .unwrap_or_else(|e| panic!("AI HTTP client build failed: {e}"))
 });
 
 /// A normalized turn: `role` is "user" or "model"; `content` is non-empty.

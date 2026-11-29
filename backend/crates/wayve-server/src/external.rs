@@ -129,14 +129,3 @@ pub fn google_calendar_url() -> String {
         "https://www.googleapis.com/calendar/v3/calendars/primary/events".to_string()
     })
 }
-
-/// Test-only escape hatch for the MCP client's SSRF guard, which otherwise
-/// rejects non-https URLs and any host resolving to a private, link-local, or
-/// loopback address (see `integrations::mcp::client`). Never set this in a
-/// deployed environment.
-pub fn mcp_allow_private_hosts() -> bool {
-    matches!(
-        std::env::var("MCP_ALLOW_PRIVATE_HOSTS").as_deref(),
-        Ok("1") | Ok("true")
-    )
-}

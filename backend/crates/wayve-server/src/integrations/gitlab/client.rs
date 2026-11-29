@@ -1,9 +1,8 @@
-//! Thin GitLab REST client, mirroring the Jira client: the shared `HTTP_CLIENT`, a
+//! Thin GitLab REST client, mirroring the Jira client: the guarded outbound client, a
 //! per-connection base URL (overridable for tests via `external::gitlab_api_base`),
 //! and PAT auth via the `PRIVATE-TOKEN` header. 401 and 403 surface as
 //! `AppError::Unauthorized`, other non-2xx as `Internal`.
 
-use crate::email::oauth::HTTP_CLIENT;
 use crate::prelude::*;
 use serde::de::DeserializeOwned;
 use std::time::Duration;
@@ -11,8 +10,16 @@ use tracing::warn;
 
 use super::models::{GitlabConnection, GitlabIssue};
 
+/// The base URL is user-supplied, so requests use the guarded client: no
+/// redirects, no internal addresses (`wayve_security::outbound`, CASA 5.1.5).
+fn http() -> &'static reqwest::Client {
+    wayve_security::outbound::client()
+}
+
 pub struct GitlabClient {
     base: String,
+    /// The base URL as the user saved it, rechecked before every request.
+    saved_base: String,
     token: String,
 }
 
@@ -20,6 +27,7 @@ impl GitlabClient {
     pub fn new(conn: &GitlabConnection) -> Self {
         Self {
             base: crate::external::gitlab_api_base(&conn.base_url),
+            saved_base: conn.base_url.clone(),
             token: conn.access_token.clone(),
         }
     }
@@ -46,6 +54,8 @@ impl GitlabClient {
         &self,
         builder: reqwest::RequestBuilder,
     ) -> Result<T, AppError> {
+        wayve_security::outbound::parse_public_url(&self.saved_base)
+            .map_err(|e| AppError::bad_request(format!("GitLab base URL refused: {e}")))?;
         let resp = builder
             .timeout(Duration::from_secs(20))
             .header("PRIVATE-TOKEN", &self.token)
@@ -65,7 +75,7 @@ impl GitlabClient {
 
     /// Validate the token: 401 or 403 means it is bad.
     pub async fn test_connection(&self) -> Result<(), AppError> {
-        let _: Value = self.send_json(HTTP_CLIENT.get(self.url("/user"))).await?;
+        let _: Value = self.send_json(http().get(self.url("/user"))).await?;
         Ok(())
     }
 
@@ -94,7 +104,7 @@ impl GitlabClient {
             ];
 
             let page_issues: Vec<GitlabIssue> =
-                self.send_json(HTTP_CLIENT.get(&url).query(&query)).await?;
+                self.send_json(http().get(&url).query(&query)).await?;
             let got = page_issues.len();
             all.extend(page_issues);
 
