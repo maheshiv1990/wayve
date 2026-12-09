@@ -130,7 +130,7 @@ pub struct UserTimeSpentView {
 
 /// Per-user time on site, platform-owner only. Estimated by sessionizing each
 /// user's `activity_events` and summing each session's span. It reflects only
-/// recent engagement, because `activity_events` is pruned to about seven days,
+/// recent engagement, because `activity_events` is pruned to about one day,
 /// and a single-event session counts as zero minutes.
 #[get("/audit/user-time-spent")]
 #[instrument(target = "http", skip(req, pool, query))]

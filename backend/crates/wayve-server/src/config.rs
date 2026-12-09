@@ -203,13 +203,13 @@ fn retention_days(key: &str, default: i32) -> i32 {
 }
 
 pub fn activity_retention_days() -> i32 {
-    retention_days("ACTIVITY_RETENTION_DAYS", 7)
+    retention_days("ACTIVITY_RETENTION_DAYS", 1)
 }
 
 /// Retention window in days for the `audit_logs` security trail. Longer retention
 /// should be served by the SIEM forward in `routes/audit.rs`, not by raising this.
 pub fn audit_retention_days() -> i32 {
-    retention_days("AUDIT_RETENTION_DAYS", 7)
+    retention_days("AUDIT_RETENTION_DAYS", 1)
 }
 
 /// Directory of the Postgres server's JSON log files, mounted read-only into

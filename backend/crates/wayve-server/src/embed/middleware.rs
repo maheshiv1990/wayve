@@ -92,7 +92,15 @@ where
             // GET / HEAD only.
             let method = req.method().clone();
             if !matches!(method.as_str(), "GET" | "HEAD") {
-                warn!(target: "embed", method = %method, path = req.path(), "embed token rejected for non-GET");
+                warn!(
+                    target: "embed",
+                    method = %method,
+                    path = %crate::observability::root_span::redact_path(
+                        req.path(),
+                        req.match_pattern().as_deref(),
+                    ),
+                    "embed token rejected for non-GET"
+                );
                 return Ok(req.into_response(
                     deny(405, "Embed tokens may only call GET endpoints").map_into_right_body(),
                 ));

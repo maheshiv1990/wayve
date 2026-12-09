@@ -60,7 +60,7 @@ fn build_transport(
     Ok(mailer)
 }
 
-#[instrument(target = "smtp", skip(body), fields(to, subject))]
+#[instrument(target = "smtp", skip_all)]
 pub async fn send_mail(to: &str, subject: &str, body: &str) -> Result<(), MailError> {
     send_mail_reply_to(to, subject, body, None).await
 }
@@ -68,7 +68,7 @@ pub async fn send_mail(to: &str, subject: &str, body: &str) -> Result<(), MailEr
 /// `send_mail` with an optional `Reply-To`. Needed wherever the sending mailbox
 /// isn't the person the recipient should answer — meeting invites go out from
 /// the server's SMTP identity, but replies belong to the organizer.
-#[instrument(target = "smtp", skip(body), fields(to, subject))]
+#[instrument(target = "smtp", skip_all)]
 pub async fn send_mail_reply_to(
     to: &str,
     subject: &str,
@@ -130,7 +130,7 @@ pub async fn send_mail_reply_to(
 /// Send a plain-text message with a calendar invite (`.ics`) attached. The
 /// recipient's mail client offers to add the event at the event's start time.
 /// Used by the public "Book a demo" form to drop the slot onto sales' calendar.
-#[instrument(target = "smtp", skip(body, ics), fields(to, subject))]
+#[instrument(target = "smtp", skip_all)]
 pub async fn send_mail_with_ics(
     to: &str,
     subject: &str,
@@ -312,7 +312,7 @@ pub fn build_message(
 
 /// Send a plain-text message with binary attachments over SMTP (used by the
 /// dev/Mailpit shortcut). Mirrors `send_mail` but with a `multipart/mixed` body.
-#[instrument(target = "smtp", skip(body, attachments), fields(to, subject))]
+#[instrument(target = "smtp", skip_all)]
 #[allow(clippy::too_many_arguments)]
 pub async fn send_mail_with_attachments(
     to: &str,

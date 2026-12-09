@@ -100,6 +100,32 @@ function sessionId(): string {
 const recentReports = new Map<string, number>();
 const THROTTLE_MS = 5_000;
 
+// Paths whose next segment is a bearer token.
+const TOKEN_PATH =
+  /\/(api\/secure-messages|api\/emails\/secure|api\/email\/send-secure|m)\/[^/?#]+/g;
+
+// A page URL or API path that is safe to store: every query value and the
+// fragment are dropped (reset, invite and OAuth values live there), and a
+// token carried in the path is replaced. Parameter names are kept.
+export function redactUrl(raw: string): string {
+  const [beforeHash] = raw.split("#");
+  const [path, query] = beforeHash.split("?");
+  const safePath = path.replace(TOKEN_PATH, "/$1/[REDACTED]");
+  if (!query) return safePath;
+  const names = query
+    .split("&")
+    .map((pair) => pair.split("=")[0])
+    .filter(Boolean);
+  return names.length ? `${safePath}?${names.join("&")}` : safePath;
+}
+
+function redactExtra(extra: unknown): unknown {
+  if (typeof extra !== "object" || extra === null) return extra;
+  const fields = extra as Record<string, unknown>;
+  if (typeof fields.path !== "string") return extra;
+  return { ...fields, path: redactUrl(fields.path) };
+}
+
 export function reportClientError(report: ClientErrorReport): void {
   if (!report.message) return;
   const key = `${report.message}|${report.status_code ?? ""}`;
@@ -110,11 +136,15 @@ export function reportClientError(report: ClientErrorReport): void {
 
   const body: ClientErrorReport = {
     severity: "error",
-    url: typeof window !== "undefined" ? window.location.href : undefined,
+    url:
+      typeof window !== "undefined"
+        ? redactUrl(window.location.href)
+        : undefined,
     user_agent:
       typeof navigator !== "undefined" ? navigator.userAgent : undefined,
     session_id: sessionId(),
     ...report,
+    extra: redactExtra(report.extra),
   };
 
   const token = getAuthToken();

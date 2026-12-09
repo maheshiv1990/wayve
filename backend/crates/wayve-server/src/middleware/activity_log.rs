@@ -73,7 +73,12 @@ where
             if !skip && let Some(uid) = user_id {
                 let mut row = crate::activity::ActivityRow::new(uid, "api_request");
                 row.method = Some(method.to_string());
-                row.path = Some(path);
+                // The route pattern tells which segments are secrets (a
+                // `{token}`), so those are stored redacted (CASA 6.5.1).
+                row.path = Some(crate::observability::root_span::redact_path(
+                    &path,
+                    res.request().match_pattern().as_deref(),
+                ));
                 row.status_code = Some(i32::from(res.status().as_u16()));
                 row.ip = ip;
                 crate::activity::enqueue(row);
