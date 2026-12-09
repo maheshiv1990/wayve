@@ -400,10 +400,9 @@ async fn gemini_generate(
         .clone()
         .unwrap_or_else(crate::external::gemini_base);
     let url = format!(
-        "{}/v1beta/models/{}:generateContent?key={}",
+        "{}/v1beta/models/{}:generateContent",
         base.trim_end_matches('/'),
-        ai.model,
-        ai.api_key
+        ai.model
     );
     let mut body = serde_json::json!({ "contents": contents });
     if !decls.is_empty() {
@@ -412,16 +411,19 @@ async fn gemini_generate(
 
     let res = AI_HTTP_CLIENT
         .post(&url)
+        // The key goes in a header, never the URL: a URL ends up in error
+        // text and logs (CASA 6.5.1).
+        .header("x-goog-api-key", &ai.api_key)
         .json(&body)
         .send()
         .await
         .map_err(|e| {
-            warn!(target: "ai", error = ?e, "gemini transport error");
+            warn!(target: "ai", error = ?e.without_url(), "gemini transport error");
             AppError::Internal("AI upstream error".into())
         })?;
     let status = res.status();
     let payload: Value = res.json().await.map_err(|e| {
-        warn!(target: "ai", error = ?e, "gemini response parse failed");
+        warn!(target: "ai", error = ?e.without_url(), "gemini response parse failed");
         AppError::Internal("AI bad upstream response".into())
     })?;
     if !status.is_success() {

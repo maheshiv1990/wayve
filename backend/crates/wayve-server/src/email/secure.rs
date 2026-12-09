@@ -20,6 +20,15 @@ const SECURE_TOKEN_BYTES: usize = 32; // ~43 char base64url, URL-safe.
 const SECURE_MAX_CIPHERTEXT_BYTES: usize = 2 * 1024 * 1024; // 2 MiB.
 const SECURE_MAX_SUBJECT_BYTES: usize = 1024;
 
+/// What a log line may say about a secure-message token: the first 8 hex
+/// characters of its SHA-256. Enough to match two lines about the same message,
+/// useless for opening the link (CASA 6.5.1).
+fn log_ref(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(token.as_bytes());
+    digest.iter().take(4).map(|b| format!("{b:02x}")).collect()
+}
+
 #[derive(Deserialize)]
 pub struct SendSecureInput {
     pub recipient_email: String,
@@ -143,13 +152,13 @@ pub async fn send_secure(
          If you weren't expecting this message, you can ignore this email."
     );
 
+    let msg_ref = log_ref(&token);
     match send_mail(recipient_email, &notification_subject, &notification_body).await {
         Ok(()) => {
             info!(
                 target: "gmail",
                 user_id,
-                recipient = recipient_email,
-                token = %token,
+                msg_ref = %msg_ref,
                 "secure-send: notification dispatched"
             );
         }
@@ -160,7 +169,7 @@ pub async fn send_secure(
             error!(
                 target: "gmail",
                 user_id,
-                recipient = recipient_email,
+                msg_ref = %msg_ref,
                 error = ?e,
                 "secure-send: notification email failed (ciphertext persisted)"
             );
@@ -266,7 +275,8 @@ pub async fn revoke_secure_message(
             .execute(pool.get_ref())
             .await?;
     if result.rows_affected() == 0 {
-        warn!(target: "gmail", user_id, token = %token, "revoke: no matching row (wrong sender or already gone)");
+        let msg_ref = log_ref(&token);
+        warn!(target: "gmail", user_id, msg_ref = %msg_ref, "revoke: no matching row (wrong sender or already gone)");
         return Ok(HttpResponse::NotFound().json(serde_json::json!({ "message": "Not found" })));
     }
     Ok(HttpResponse::NoContent().finish())

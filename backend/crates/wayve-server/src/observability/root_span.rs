@@ -41,11 +41,16 @@ const SECRET_PARAM_HINTS: &[&str] = &[
     "email",
 ];
 
+/// Secret parameters whose name is too short to be a substring hint: `t` is
+/// the channel invite link token (`/chat/channels/{id}/join?t=…`).
+const SECRET_PARAM_EXACT: &[&str] = &["t"];
+
 pub const REDACTED: &str = "[REDACTED]";
 
 fn is_secret_param(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    SECRET_PARAM_HINTS.iter().any(|hint| name.contains(hint))
+    SECRET_PARAM_EXACT.contains(&name.as_str())
+        || SECRET_PARAM_HINTS.iter().any(|hint| name.contains(hint))
 }
 
 /// `path?query` with the value of every secret-looking parameter replaced by
@@ -237,6 +242,18 @@ mod tests {
             "/api/emails/123"
         );
         assert_eq!(redact_path("/api/health", None), "/api/health");
+    }
+
+    #[test]
+    fn the_channel_invite_parameter_is_redacted_but_other_short_names_are_not() {
+        assert_eq!(
+            redact_target("/api/chat/channels/7/join", Some("t=abc123&c=7")),
+            "/api/chat/channels/7/join?t=[REDACTED]&c=7"
+        );
+        assert_eq!(
+            redact_target("/x", Some("tab=2&sort=date")),
+            "/x?tab=2&sort=date"
+        );
     }
 
     #[test]

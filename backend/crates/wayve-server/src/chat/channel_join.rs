@@ -43,7 +43,7 @@ pub struct LinkQuery {
 }
 
 #[post("/chat/channels/{channel_id}/join")]
-#[instrument(target = "http", skip(req, pool), fields(channel_id))]
+#[instrument(target = "http", skip(req, pool, link), fields(channel_id))]
 pub async fn join_channel(
     req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -149,7 +149,7 @@ pub async fn join_channel(
 /// number) tells a stranger nothing. Members' addresses are left out; a
 /// non-member gets the count.
 #[get("/chat/channels/{channel_id}/preview")]
-#[instrument(target = "http", skip(req, pool), fields(channel_id))]
+#[instrument(target = "http", skip(req, pool, link), fields(channel_id))]
 pub async fn get_channel_preview(
     req: HttpRequest,
     pool: web::Data<PgPool>,

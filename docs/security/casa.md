@@ -303,3 +303,97 @@ tree hits, all test fixtures.
 
 Items marked ✔ were re-read in the deployed code by hand on 2026-11-25; the rest
 come from the audit and should be confirmed while fixing.
+
+## Full re-check (2026-11-29, `main` @ `e95e4db2`, deployed)
+
+Every row above was re-read in the code at `e95e4db2`, which production runs
+(deployed 2026-11-29 18:52Z; checkout and images confirmed on the box). The
+automated checks were re-run, and production was probed read-only (headers,
+TLS, env flags, DB settings). Where this section and a row above disagree,
+this section is newer.
+
+### Automated checks
+
+| Check | Result |
+|---|---|
+| `casa_check.py required` | pass, 12 of 12 |
+| `cargo clippy -- -D warnings`, `tsc --noEmit` | pass |
+| `cargo audit` | **fail**: 5 advisories (cookie 0.16.2, h2 0.3.27, libsqlite3-sys 0.30.1, rustls 0.20.9, webpki-roots 0.22.6), none CVSS 7+ |
+| `cargo deny check` | **fail** on `advisories`; bans, licenses, sources pass |
+| `npm audit --audit-level=high` | pass (8 moderate) |
+| gitleaks | 5 history findings (test fixtures), unchanged |
+| Live TLS / headers | TLS 1.0/1.1 refused; HSTS, CSP, nosniff present. Still open: TLS 1.2 accepts `ECDHE-ECDSA-AES256-SHA384` (CBC); the `www` redirect sends no HSTS |
+| Prod env | `AUTH_COOKIE_SECURE=true`, `RWAYVE_ENV=production`, `MICROSOFT_AUTHORITY=…/consumers`, `GITHUB_WEBHOOK_SECRET` set, `MCP_ALLOW_PRIVATE_HOSTS` unset |
+| Prod DB | 0 seeded accounts, 0 plaintext mailbox tokens, Figma tables dropped, temp-password columns present. Still open: `ssl=off`, `wayve_backend` has BYPASSRLS, 25 policies trust `app.bypass`, 74 expired `oauth_states`, `app_is_channel_member` has no `search_path` |
+| DNS (6.4.1) | four hostnames are A records to the prod box; no dangling record |
+
+### Scorecard
+
+| Chapter | Pass | Partial | Fail |
+|---|---|---|---|
+| 1 Authentication (8) | 1.1.3, 1.3.3 | 1.1.1, 1.1.2, 1.2.1, 1.3.1, 1.3.2, 1.3.4 | — |
+| 2 Sessions (9) | 2.2.3, 2.3.3 | 2.1.1, 2.2.1, 2.2.2, 2.3.1, 2.3.2, 2.3.4, 2.4.1 | — |
+| 3 Access control (9) | 3.1.6, 3.2.1 | 3.1.5, 3.2.2 | 3.1.1, 3.1.2, 3.1.3, 3.1.4, 3.3.1 |
+| 4 Communications (4) | 4.1.2 | 4.1.1, 4.1.3, 4.1.4 | — |
+| 5 Data validation (11) | 5.1.3, 5.1.4, 5.1.6, 5.1.8, 5.1.9 | 5.1.1, 5.1.2, 5.1.7, 5.1.10, 5.2.1 | 5.1.5 |
+| 6 Configuration (7) | 6.3.1, 6.4.1 | 6.1.1, 6.2.1, 6.6.1, 6.7.1 | 6.5.1 |
+| **Total (48)** | **14** | **27** | **7** |
+
+Moved since the review earlier the same day: 1.1.2 and 6.6.1 fail → partial
+(#468, #469). 3.1.1 partial → fail, and 5.1.2 and 5.1.10 pass → partial, are
+stricter readings of unchanged code, not regressions.
+
+### Rows whose status changed
+
+| Row | Now |
+|---|---|
+| Session revocation (2.2.1, 2.2.2), `/api/session/mode` re-mint (2.2.3), encoded `/ws/` token check | Fixed on `main` and deployed. The same-second race row stays open. |
+| Recovery envelope (2.4.1, 3.1.2) | Replace/delete needs the current credential on `main`. Open: first envelope is session-only; `PUT`/`DELETE /api/me/login-wrap` have no re-auth; `GET /api/me/basic-key` returns the decrypted private key on a session alone. |
+| Admin-create role check (3.1.2), missing membership → Guest (3.1.3), API-key scope on decoded path | Fixed on `main` and deployed. Open: admin-create inserts are still not one transaction. |
+| Temporary passwords (1.1.2), logout/expiry storage wipe (6.6.1), Figma (3.1.4), repo-access foreign `user_id` (3.1.2) | Deployed; the "not deployed" notes above are out of date. Open parts are unchanged. |
+| 3.3.1 row and the 2.4.1 row's TOTP note | **Wrong for `main`:** no TOTP exists on `main`, and `login_session_mode` (`wayve-security/src/rbac.rs`) opens eligible owners directly in Admin mode. |
+| `POST /api/mobile/installs` (1.1.1) | Fixed: 20 new install ids per IP per hour. Residual: no cap when the client IP is unknown. |
+| Shared inbox flip by platform staff (3.1.4) | Partly fixed: create and add-member check ownership / `is_shared`; `PATCH` still flips false → true. |
+| SCIM deprovision (3.1.3) | Partly fixed: sessions are revoked. Open, and worse than the row says: `account_type = 'guest'` has no RBAC effect, so the user keeps their role, password login and API keys. The role-cache row's 45 s premise is therefore moot. |
+| GitHub proxy grant bypass (3.1.1) | Fixed for organization and personal scope; platform scope still skips the grant check for non-`repos/` paths (deliberate per the code comment). |
+| iOS email WebView (5.1.7) | Fixed in code; stays until the build ships. |
+
+Every other row was confirmed still open as written.
+
+### New gaps found by the re-check
+
+| ID | Sev | Gap | Where | Fix |
+|---|---|---|---|---|
+| 6.6.1 | P1 | ✔ A session found expired or revoked at page load (`/api/me` → 401) clears only the token: the user private key, org master key and cached user data stay in the browser. This is the usual way a 24 h session ends. The temporary-password boot branch has the same omission. | `frontend/src/auth/AuthContext.tsx:428-438,451-459` | Call `clearKeys()` + `clearUserStorage()` on both branches. |
+| 5.1.5, 4.1.1 | P1 | ✔ Second SIEM SSRF sink: `SIEM_CLIENT` (default redirects, no IP guard, `http://` allowed) posts the bearer token to the configured URL on every API-key audit write. Fixed 2026-11-29 (not deployed): a user-saved target is rechecked and sent with the guarded client; the env target keeps a plain client with redirects off. | `wayve-security/src/api_key.rs:22-27,411` | Same shared outbound guard as the other 5.1.5 rows. |
+| 5.1.5 | P2 | `is_blocked_ip` misses 198.18.0.0/15, 192.0.0.0/24, 240.0.0.0/4, IPv4 multicast, NAT64 `64:ff9b::/96`, 6to4 and IPv4-compatible IPv6; `MCP_ALLOW_PRIVATE_HOSTS` bypass has no production guard. SSO issuer check is a prefix test (`http://localhost.evil.tld` passes) and `jwks_uri` / `token_endpoint` schemes are never checked. Fixed 2026-11-29 (not deployed): block list completed, bypass ignored when `RWAYVE_ENV=production`, issuer and discovery endpoints parsed and held to https + public host. | `integrations/mcp/client.rs:38-73`, `routes/sso.rs:120`, `wayve-security/src/sso.rs:185,266` | Complete the block list; refuse the bypass when `RWAYVE_ENV=production`; parse the URL and require https. |
+| 3.1.3, 3.1.4 | P2 | SCIM PUT with `active=true` demotes an `organization_admin` to `account_type = 'organization'`. | `scim/handler.rs:363-370` | Leave `account_type` alone for non-SCIM-provisioned users. |
+| 3.1.4 | P2 | Repo-access grid returns the email and GitHub login of other tenants' grantees on the same repo name. | `repo_access/handler.rs:229-244,354-380` | Filter grants and `users_by_id` by the caller's tenant. |
+| 3.1.1 | P3 | Embed principals are returned before the revocation check, so logout-all does not end an embed token (300 s TTL). The temporary-password gate covers session tokens only: an existing API key keeps working. | `wayve-security/src/jwt.rs:225-235`, `middleware/session_revocation.rs` | Check revocation for embed tokens; apply the gate to API-key principals. |
+| 2.2.1 | P3 | Account and organization deletion never call `close_sockets`, so an open chat/call socket outlives the deleted user. | `routes/user/organizations.rs` (`delete_my_account`, `admin_delete_user`, `delete_my_organization`) | Call `session_revocation::close_sockets`. |
+| 2.3.3 | P3 | `POST /api/admin/organizations/{id}/keys` creates an `external` key with no expiry and no `user_id` (reach limited to `GET /api/v1/me`). | `routes/user/api_keys.rs:31-98,176-191` | Require an expiry, or remove the route. |
+| 1.1.2 | P3 | `POST /api/admin/organizations` creates the owner as `email_verified` with no code sent to that address (same handler as the open temp-password item). | `routes/user/organizations.rs:286-291` | Mark the password temporary and verify the address. |
+| 1.1.1 | P3 | No backend rate limit on the member reset-password route, `POST /api/logout-all` or `POST /api/imap/test-login`; nginx prod has no `limit_req` on `/outlook/`, `/oauth/`, `/github/oauth/`, `/slack/oauth/`, `/webhooks/`, `/ws/`. | `middleware/rate_limit.rs`, `infra/nginx/nginx.prod.conf.template` | Add rules. |
+| 6.5.1 | P2 | Failed-API reports send `extra: { path }` (raw API path with query) to `error_logs`, so secure-message and channel-link tokens are stored. `embed/middleware.rs` logs the raw path on a rejected non-GET. | `frontend/src/api/client.ts:121,200`, `embed/middleware.rs:95` | Send the route pattern; reuse `redact_path`. |
+| 6.5.1 | P3 | SMTP send spans record `to`, `subject`, `cc`, `bcc`; `routes/auth.rs` logs the login email; `email/body_worker.rs` uses `println!`. | `email/sender.rs:63,71,133,315`, `routes/auth.rs:298`, `email/body_worker.rs:117-344` | Skip the fields or hash; use `tracing`. |
+| 6.2.1 | P3 | SSO provisioning errors, including `db error: {sqlx error}`, are returned in the redirect fragment. | `routes/sso.rs:586-588,711-827` | Fixed error code; log the detail. |
+| 4.1.4 | P2 | Internal mail (`source='wayve'`) stores subject, sender and receiver in plaintext with no ciphertext; `encrypt_subject_for_storage` and the address encrypt return empty on error and the row is still written. | `email/send.rs:494-535`, `email/repo.rs:22-48` | Encrypt internal mail; fail the write on an encrypt error. |
+| 5.1.10 | P3 | Chat, support, drive and document uploads put the (separator-stripped, UUID-prefixed) client filename in the storage path. No traversal found. | `chat/attachments.rs:74`, `routes/support.rs:436`, `drive/handler.rs:142`, `documents/handler.rs:613,866` | UUID-only names, as tasks/tickets/stories do. |
+| 6.7.1 | P3 | About a dozen gitignored root-level secret files are mode 644 (`.env*`, `client_secret*.json`, recovery-key files), not only the two the earlier row lists; `scripts/seed_test_users.sh` and `scripts/seed_users.sh` are also unguarded. | repo root, `scripts/` | `chmod 600`; production guard in every seed script. |
+
+✔ rows were re-read by hand; the rest come from the reviewers' reading of the code.
+
+### 6.5.1 progress (2026-12-09, in code, not deployed)
+
+Fixed in the working tree: secure-message logs carry a SHA-256 prefix
+(`log_ref`) and no recipient (`email/secure.rs`); the Gemini key is sent in
+`x-goog-api-key` and errors are logged `without_url()` (`ai/agent.rs`); the
+activity table and the embed middleware store `redact_path(…)`; the query
+parameter `t` is redacted in the root span and `link` is skipped on both
+channel-join handlers; SMTP send spans use `skip_all`; the frontend error
+reporter sends `redactUrl(…)` for the page URL and the API path.
+Still open for 6.5.1: tokens and codes stored unhashed; mail subjects in audit
+metadata; secrets still carried in URLs (`?token=` WebSocket fallback, reset
+link, Gmail push, channel `?t=`), which the nginx `error_log` can record; an
+unmatched (404) path is stored unredacted; Android logcat line; `println!` in
+`email/body_worker.rs`.
