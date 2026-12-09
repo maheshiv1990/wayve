@@ -1294,7 +1294,7 @@ async fn renew_gmail_watches(pool: &PgPool) -> crate::prelude::Result<()> {
 }
 
 /// Prune the append-only log streams daily, bounding `activity_events` and
-/// `audit_logs` (both default 7 days). The short window is deliberate data
+/// `audit_logs` (both default 1 day). The short window is deliberate data
 /// minimization: anything needing longer retention is shipped off via the SIEM
 /// forward in `routes/audit.rs` before it ages out. The window is bound as a
 /// `make_interval` parameter, never formatted into the SQL, so it can't inject.

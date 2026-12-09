@@ -177,7 +177,7 @@ export async function listRegistrationTypes(
 }
 
 // Estimated time-on-site, computed server-side by sessionizing activity_events
-// so a gap over 30 minutes starts a new session. It covers only the last 7 days
+// so a gap over 30 minutes starts a new session. It covers only the last day
 // of retained activity, and a single-event session contributes zero minutes.
 export type UserTimeSpentRow = {
   user_id: number;

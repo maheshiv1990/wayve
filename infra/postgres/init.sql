@@ -2553,7 +2553,7 @@ CREATE INDEX IF NOT EXISTS api_key_audit_key_idx
 
 -- Non-consequential activity stream: page views, UI clicks and every
 -- authenticated API request. High-volume and noisy, so it lives in its own
--- table (never bloats audit_logs) and is pruned to the last 7 days by a
+-- table (never bloats audit_logs) and is pruned to the last day by a
 -- background task. Surfaced per-user on the User Audit page. No organization_id
 -- column on purpose — scope is enforced at read time, keeping the write path
 -- (one fire-and-forget INSERT) cheap.
