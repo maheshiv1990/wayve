@@ -61,6 +61,12 @@ export default function ResetPassword() {
             <p className="subtitle">Password updated. Redirecting to login…</p>
           ) : (
             <>
+              <p className="subtitle">
+                After you sign in, enter your 24-word recovery phrase to unlock
+                your encrypted messages, notes and files. Without it you can
+                start fresh with new keys, but older encrypted data stays
+                locked. In an organization, your admin can restore it instead.
+              </p>
               <input
                 type="password"
                 placeholder="New password"

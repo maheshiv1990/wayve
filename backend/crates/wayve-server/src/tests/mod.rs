@@ -78,6 +78,7 @@ mod notes_list_test;
 mod org_keys_test;
 mod organization_upgrade_test;
 mod outbound_guard_test;
+mod password_reset_test;
 mod personal_channel_join_test;
 mod platform_analytics_test;
 mod platform_billing_feature_access_test;

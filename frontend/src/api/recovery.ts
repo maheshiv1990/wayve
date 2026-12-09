@@ -4,19 +4,35 @@
 // key never reaches the network, so only ciphertext bytes cross this boundary.
 
 import { apiFetch } from "./client";
+import type { ReauthFields } from "./Auth";
 import type { WrappedKeyEnvelope } from "../crypto/recovery";
 
 type ServerWrappedKey = WrappedKeyEnvelope & { updated_at: string };
 
-// Idempotent: a later call overwrites the prior wrap, which is what we want
-// after the user regenerates or re-wraps their key.
+// The first envelope needs only the session. Replacing one already on file
+// needs `reauth` (the current password); a wrong one rejects with the server's
+// message and, thanks to preserve401, does not end the session.
 export async function uploadWrappedKey(
-  envelope: WrappedKeyEnvelope
+  envelope: WrappedKeyEnvelope,
+  reauth?: ReauthFields
 ): Promise<void> {
   await apiFetch("/api/me/wrapped-key", {
     method: "PUT",
-    body: JSON.stringify(envelope),
+    preserve401: reauth !== undefined,
+    body: JSON.stringify({ ...envelope, ...reauth }),
   });
+}
+
+// Checks the password against the server without changing anything: it
+// re-sends the envelope already on file as its own "replacement", which the
+// server accepts only with the right current password. Throws on a wrong one.
+export async function confirmPasswordForEnvelope(
+  reauth: ReauthFields
+): Promise<void> {
+  const current = await fetchWrappedKey();
+  if (!current) throw new Error("No recovery key is stored for this account.");
+  const { v, iv, pub, ct } = current;
+  await uploadWrappedKey({ v, iv, pub, ct }, reauth);
 }
 
 // Returns null when no recovery copy is on file yet. Without `preserve404`,

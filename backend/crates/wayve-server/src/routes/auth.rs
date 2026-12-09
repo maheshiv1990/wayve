@@ -22,7 +22,8 @@ use wayve_security::jwt::{
 use wayve_security::password::verify_password;
 use wayve_security::rbac;
 
-const RESET_TTL_MINUTES: i64 = 30;
+/// Lifetime of an emailed reset link (ASVS 2.7.2 / CASA 1.3.1: at most 10 min).
+const RESET_TTL_MINUTES: i64 = 10;
 /// Lifetime of an emailed 6-digit code. Shared with the admin account-creation
 /// flow (`routes::user::admin_send_create_code`) so both surfaces expire alike.
 pub(crate) const CODE_TTL_MINUTES: i64 = 15;
@@ -672,6 +673,17 @@ fn random_token_hex() -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
+/// What `password_reset_tokens.token` stores: the SHA-256 of the emailed token,
+/// hex-encoded. The raw token exists only in the email, so a database read can't
+/// be turned into a working reset link (CASA 6.5.1).
+pub(crate) fn hash_reset_token(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect()
+}
+
 /// Always responds 200 with a generic message, so it can never become an
 /// account-enumeration oracle.
 #[post("/forgot-password")]
@@ -708,6 +720,9 @@ pub async fn forgot_password(
     }
 
     let user_id: i32 = row.get("id");
+    // Send to the address on file, not the one typed, so the link only ever
+    // reaches the account's own mailbox.
+    let to: String = row.get("email");
     let token = random_token_hex();
     let expires_at = chrono::Utc::now() + chrono::Duration::minutes(RESET_TTL_MINUTES);
 
@@ -715,7 +730,7 @@ pub async fn forgot_password(
         "INSERT INTO password_reset_tokens (user_id, token, expires_at) VALUES ($1, $2, $3)",
     )
     .bind(user_id)
-    .bind(&token)
+    .bind(hash_reset_token(&token))
     .bind(expires_at)
     .execute(pool.get_ref())
     .await;
@@ -728,12 +743,14 @@ pub async fn forgot_password(
     let frontend = crate::config::frontend_url();
     let link = format!("{}/reset-password?token={}", frontend, token);
     let body = format!(
-        "Hi,\n\nWe received a request to reset your Wayve password.\n\
+        "Hi,\n\nWe received a request to reset your Hadal password.\n\
          Use the link below within {RESET_TTL_MINUTES} minutes:\n\n{link}\n\n\
+         Your encrypted messages, notes and files stay locked until you enter \
+         your 24-word recovery phrase after signing in.\n\n\
          If you didn't request this, you can safely ignore this email.\n"
     );
 
-    if let Err(e) = send_mail(&data.email, "Reset your Wayve password", &body).await {
+    if let Err(e) = send_mail(&to, "Reset your Hadal password", &body).await {
         error!(target: "auth", error = %e, "reset email send failed");
     }
 
@@ -751,45 +768,51 @@ pub async fn reset_password(
 
     precheck_new_credential(data.new_credential.as_ref(), data.new_password.as_deref())?;
 
-    // A lookup failure is treated as an unknown token (400) rather than a 500,
-    // so the caller learns nothing either way.
-    let row = sqlx::query(
-        "SELECT user_id, expires_at, used_at \
-         FROM password_reset_tokens WHERE token = $1",
-    )
-    .bind(&data.token)
-    .fetch_optional(pool.get_ref())
-    .await;
-
-    let row = match row {
-        Ok(Some(r)) => r,
-        _ => {
-            warn!(target: "auth", "reset rejected: unknown token");
-            return Ok(HttpResponse::BadRequest()
-                .json(serde_json::json!({ "message": "Invalid or expired link" })));
-        }
-    };
-
-    let used_at: Option<chrono::DateTime<chrono::Utc>> = row.try_get("used_at").ok().flatten();
-    let expires_at: chrono::DateTime<chrono::Utc> = row.get("expires_at");
-    let user_id: i32 = row.get("user_id");
-
-    if used_at.is_some() || expires_at < chrono::Utc::now() {
-        warn!(target: "auth", user_id, "reset rejected: token expired or used");
-        return Ok(HttpResponse::BadRequest()
-            .json(serde_json::json!({ "message": "Invalid or expired link" })));
-    }
-
-    let cred = store_credential(data.new_credential.as_ref(), data.new_password.as_deref()).await?;
-
+    let token_hash = hash_reset_token(&data.token);
     let mut tx = pool.begin().await?;
 
+    // Consume the token in one statement: two concurrent requests with the same
+    // link can't both pass, and an expired or used link matches nothing
+    // (CASA 1.3.2). Unknown, expired and used all get the same 400.
+    let consumed: Option<i32> = sqlx::query_scalar(
+        "UPDATE password_reset_tokens SET used_at = NOW() \
+         WHERE token = $1 AND used_at IS NULL AND expires_at > NOW() \
+         RETURNING user_id",
+    )
+    .bind(&token_hash)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(user_id) = consumed else {
+        warn!(target: "auth", "reset rejected: unknown, expired or used token");
+        return Ok(HttpResponse::BadRequest()
+            .json(serde_json::json!({ "message": "Invalid or expired link" })));
+    };
+
+    // Hashed only once the link checks out, so a bad link never pays for it. An
+    // error here rolls back the consume, leaving the link usable for a retry.
+    let cred = store_credential(data.new_credential.as_ref(), data.new_password.as_deref()).await?;
     set_user_credential(&mut *tx, user_id, &cred).await?;
     // The user chose this password, so a temporary one is no longer pending.
     crate::temp_password::clear(&mut *tx, user_id).await?;
 
-    sqlx::query("UPDATE password_reset_tokens SET used_at = NOW() WHERE token = $1")
-        .bind(&data.token)
+    // Any other link still in a mailbox stops working too.
+    sqlx::query(
+        "UPDATE password_reset_tokens SET used_at = NOW() \
+         WHERE user_id = $1 AND used_at IS NULL",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    // The password-wrapped copy of the private key is sealed under the OLD
+    // password. Left in place, login hands it to the browser, the unwrap fails
+    // and the user is signed straight back out. Removing it sends them to the
+    // recovery-phrase prompt instead. The phrase-wrapped copy
+    // (`user_wrapped_keys`) and the org escrow (`member_wrapped_keys`) are kept,
+    // so the old key and the data under it stay recoverable.
+    sqlx::query("DELETE FROM member_login_wrapped_keys WHERE user_id = $1")
+        .bind(user_id)
         .execute(&mut *tx)
         .await?;
 

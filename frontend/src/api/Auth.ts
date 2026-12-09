@@ -28,6 +28,24 @@ async function currentPasswordProof(
   return { password };
 }
 
+/**
+ * The current-password fields a re-authenticated request carries
+ * (`current_auth_key` on scheme-2 accounts, `current_password` otherwise).
+ */
+export type ReauthFields =
+  | { current_auth_key: string }
+  | { current_password: string };
+
+export async function reauthFields(
+  identifier: string,
+  password: string
+): Promise<ReauthFields> {
+  const proof = await currentPasswordProof(identifier, password);
+  return "auth_key" in proof
+    ? { current_auth_key: proof.auth_key }
+    : { current_password: proof.password };
+}
+
 const newReqId = (): string => {
   const c = (globalThis as { crypto?: Crypto }).crypto;
   if (c && "randomUUID" in c) return c.randomUUID().slice(0, 8);
