@@ -1,7 +1,7 @@
 {
   "name": "fluxze-desktop",
-  "version": "1.1.0",
-  "description": "Fluxze desktop app — native macOS shell around https://hadalspace.com",
+  "version": "1.1.1",
+  "description": "Fluxze desktop app — native macOS shell around https://hadalmail.com",
   "private": true,
   "author": "Fluxze",
   "main": "main.cjs",

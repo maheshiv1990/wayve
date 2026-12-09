@@ -60,7 +60,7 @@ from the emulator:
 `10.0.2.2` is the emulator's name for the Mac's `localhost`. Plain HTTP is allowed
 only for that address and only in debug builds
 (`app/src/debug/res/xml/network_security_config.xml`). Release builds always use
-`https://hadalspace.com`.
+`https://hadalmail.com`.
 
 ## Compatibility notes
 
