@@ -197,7 +197,7 @@ mod tests {
              VALUES ($1, $2, NOW() + INTERVAL '10 minutes')",
         )
         .bind(id)
-        .bind(&token)
+        .bind(crate::routes::auth::hash_reset_token(&token))
         .execute(&pool)
         .await
         .unwrap_or_else(|e| panic!("insert token: {e}"));

@@ -63,6 +63,12 @@ fn auth_limit_rule(method: &str, path: &str) -> Option<LimitRule> {
             max_requests: 5,
             window_secs: 900,
         }),
+        // Opening an emailed link. The token is 256 bits, so this is defence in
+        // depth; a real reset takes one or two tries (typo in the confirm box).
+        "/api/reset-password" => Some(LimitRule {
+            max_requests: 10,
+            window_secs: 900,
+        }),
         // Both send an email per call through the shared SMTP account, and
         // register-business also creates a user and an organization.
         "/api/register-business" | "/api/resend-verification" => Some(LimitRule {
@@ -278,6 +284,7 @@ mod tests {
         assert!(auth_limit_rule("POST", "/api/login").is_some());
         assert!(auth_limit_rule("POST", "/api/register").is_some());
         assert!(auth_limit_rule("POST", "/api/forgot-password").is_some());
+        assert!(auth_limit_rule("POST", "/api/reset-password").is_some());
         assert!(auth_limit_rule("POST", "/api/register-business").is_some());
         assert!(auth_limit_rule("POST", "/api/resend-verification").is_some());
         assert!(auth_limit_rule("POST", "/api/email-providers/imap/test-login").is_some());

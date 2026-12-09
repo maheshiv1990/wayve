@@ -14,11 +14,17 @@ import {
   fetchWrappedKey,
   fetchBasicKey,
   deleteBasicKey,
+  confirmPasswordForEnvelope,
 } from "../api/recovery";
 import RecoverySeedModal from "../recovery/RecoverySeedModal";
 import RecoverPromptModal from "../recovery/RecoverPromptModal";
 import CreatePasswordModal from "../recovery/CreatePasswordModal";
-import { getMe, logout as logoutRequest, saveUserPublicKey } from "../api/Auth";
+import {
+  getMe,
+  logout as logoutRequest,
+  reauthFields,
+  saveUserPublicKey,
+} from "../api/Auth";
 import { apiFetch } from "../api/client";
 import {
   clearAuthToken,
@@ -369,6 +375,59 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       log.error("encryption setup failed", err);
     }
+  };
+
+  // "I don't have my phrase": replace the user's keys with a new keypair and a
+  // new 24-word phrase. Data sealed under the old key stays unreadable unless
+  // the old phrase turns up, so RecoverPromptModal confirms first.
+  //
+  // The password is checked before anything is generated (a wrong one throws
+  // here, for the modal to show), and nothing on this device or the server
+  // changes until the user has saved the new phrase and the replacement
+  // envelope is accepted. Only then do the new keys go live.
+  const startFreshEncryption = async (password: string) => {
+    if (!user) return;
+    const { id: userId, email } = user;
+
+    const reauth = await reauthFields(email, password);
+    await confirmPasswordForEnvelope(reauth);
+
+    const keyPair = await crypto.subtle.generateKey(
+      {
+        name: "RSA-OAEP",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["encrypt", "decrypt"]
+    );
+    const publicKey = await crypto.subtle.exportKey("spki", keyPair.publicKey);
+    const mnemonic = await generateMnemonic();
+
+    const wrapJob = async () => {
+      const entropy = await mnemonicToEntropy(mnemonic);
+      const envelope = await wrapKeysForRecovery(
+        keyPair.privateKey,
+        publicKey,
+        entropy
+      );
+      await uploadWrappedKey(envelope, reauth);
+      await savePrivateKey(keyPair.privateKey, userId, email);
+      await savePublicKey(publicKey, userId, email);
+      await publishPublicKey(publicKey);
+      try {
+        await uploadPasswordLoginWrap(keyPair.privateKey, password);
+      } catch (err) {
+        log.warn("password login-wrap upload failed (non-fatal)", err);
+      }
+      log.info("encryption keys replaced after start-fresh");
+    };
+
+    setNeedsRecovery(false);
+    setPendingWrapJob(() => wrapJob);
+    setPendingRecoveryMode("full");
+    setPendingMnemonic(mnemonic);
   };
 
   const handleRecoveryConfirmed = async () => {
@@ -839,6 +898,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           userId={user.id}
           email={user.email}
           onUnlocked={() => setNeedsRecovery(false)}
+          onStartFresh={startFreshEncryption}
           onLogout={logout}
         />
       )}
