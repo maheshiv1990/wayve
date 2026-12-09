@@ -6,7 +6,7 @@ plugins {
 }
 
 val debugBaseUrl: String =
-    (findProperty("hadal.debugBaseUrl") as String?) ?: "https://hadalspace.com"
+    (findProperty("hadal.debugBaseUrl") as String?) ?: "https://hadalmail.com"
 
 android {
     // The application ID is permanent once the app is on Google Play.
@@ -18,9 +18,9 @@ android {
         minSdk = 26
         targetSdk = 35
         // Kept in step with the iOS app's MARKETING_VERSION.
-        versionCode = 1
-        versionName = "4.0.0"
-        buildConfigField("String", "BASE_URL", "\"https://hadalspace.com\"")
+        versionCode = 2
+        versionName = "4.2.1"
+        buildConfigField("String", "BASE_URL", "\"https://hadalmail.com\"")
     }
 
     buildTypes {

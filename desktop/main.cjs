@@ -1,6 +1,6 @@
 // Fluxze desktop — thin Electron wrapper around the production web app.
 //
-// The window loads https://hadalspace.com/login directly (skipping the marketing
+// The window loads https://hadalmail.com/login directly (skipping the marketing
 // home page), so OAuth redirects, session cookies, WebSockets (chat/call) and
 // the backend CORS allowlist all behave exactly as they do in a browser. No
 // frontend or backend changes are needed — the web /login route already bounces
@@ -24,7 +24,7 @@ const { autoUpdater } = require("electron-updater");
 const path = require("path");
 const savedLogin = require("./savedLogin.cjs");
 
-const APP_URL = process.env.FLUXZE_URL || "https://hadalspace.com";
+const APP_URL = process.env.FLUXZE_URL || "https://hadalmail.com";
 // Open straight to the login screen, skipping the marketing home page. The web
 // app's /login guard redirects already-authenticated users to their account
 // home, so returning users land in the app — not stranded on login.
@@ -36,10 +36,13 @@ const isMac = process.platform === "darwin";
 // Packaged builds already get this from build.productName.
 app.name = "Fluxze";
 
-// Hosts the app itself is served from. hadalspace.com is the canonical one;
-// fluxze.com is the previous domain, kept so a session that starts there (an
-// old bookmark, FLUXZE_URL, a link in an older email) still stays in-window.
-const APP_HOSTS = ["hadalspace.com", "fluxze.com"];
+// Hosts the app itself is served from. hadalmail.com is the canonical one;
+// fluxze.com is an older domain the same server still answers, kept so a
+// session that starts there (an old bookmark, FLUXZE_URL, a link in an older
+// email) stays in-window. hadalspace.com is deliberately NOT here: it now
+// points at a different server, so it must not be treated as this app (app
+// hosts get the saved-login bridge) and opens in the system browser instead.
+const APP_HOSTS = ["hadalmail.com", "fluxze.com"];
 
 // Hosts allowed to navigate inside the window. Everything else (third-party
 // links, mailto:, etc.) opens in the user's default browser. Google hosts are

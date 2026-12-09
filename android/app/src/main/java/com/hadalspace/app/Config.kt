@@ -2,7 +2,7 @@ package com.hadalspace.app
 
 /** Where the app talks to. Mirrors `ios/Fluxze/Config.swift`. */
 object Config {
-    const val PRODUCTION_URL = "https://hadalspace.com"
+    const val PRODUCTION_URL = "https://hadalmail.com"
 
     /** Production in release builds; a debug build reads `hadal.debugBaseUrl`. */
     val baseUrl: String = BuildConfig.BASE_URL.trimEnd('/')
